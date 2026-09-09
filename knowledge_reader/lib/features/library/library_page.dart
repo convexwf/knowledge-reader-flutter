@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,15 +13,38 @@ import '../../domain/model/catalog.dart';
 /// How a catalog entry relates to what is stored on this device.
 enum LocalContentState { notDownloaded, upToDate, needsUpdate }
 
-class LibraryPage extends ConsumerWidget {
+class LibraryPage extends ConsumerStatefulWidget {
   const LibraryPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<LibraryPage> createState() => _LibraryPageState();
+}
+
+class _LibraryPageState extends ConsumerState<LibraryPage> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_syncAtStartup()));
+  }
+
+  Future<void> _syncAtStartup() async {
+    try {
+      await ref.read(serverConfigProvider.future);
+      await ref.read(catalogProvider.future);
+      if (!mounted) return;
+      await ref.read(catalogProvider.notifier).sync();
+    } catch (_) {
+      // The cached catalog remains visible if local initialization or sync fails.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final catalog = ref.watch(catalogProvider);
     final library = ref.watch(libraryIndexProvider).value ?? const {};
     final progress = ref.watch(progressProvider).value ?? const {};
     final downloads = ref.watch(downloadProvider);
+    final isSyncing = catalog.value?.isSyncing ?? false;
 
     // A fresh catalog may have removed local packages; refresh the local index
     // and tell the user instead of letting rows silently disappear.
@@ -39,8 +64,13 @@ class LibraryPage extends ConsumerWidget {
         actions: [
           IconButton(
             tooltip: '同步目录',
-            icon: const Icon(Icons.sync),
-            onPressed: () => _sync(context, ref),
+            icon: isSyncing
+                ? const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.sync),
+            onPressed: isSyncing ? null : () => _sync(context, ref),
           ),
           IconButton(
             tooltip: '设置',
@@ -53,27 +83,68 @@ class LibraryPage extends ConsumerWidget {
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) => _message(context, ref, _friendlyError(error), isError: true),
         data: (state) {
+          if (!state.hasSnapshot) {
+            final Widget content = state.isSyncing || state.syncError == null
+                ? const Center(child: CircularProgressIndicator())
+                : _message(
+                    context,
+                    ref,
+                    state.syncError!,
+                    isError: state.syncError == '尚未配置服务器',
+                    buttonText: state.syncError == '尚未配置服务器' ? null : '重试',
+                  );
+            return Column(
+              children: [
+                if (state.isOffline) _offlineIndicator(context),
+                Expanded(child: content),
+              ],
+            );
+          }
           final items = state.snapshot.items;
-          if (items.isEmpty) return _message(context, ref, '目录为空，先同步一次');
-          return RefreshIndicator(
-            onRefresh: () => _sync(context, ref),
-            child: ListView.separated(
-              itemCount: items.length,
-              separatorBuilder: (_, _) => const Divider(height: 1),
-              itemBuilder: (context, index) {
-                final item = items[index];
-                return _tile(
-                  context,
-                  ref,
-                  item,
-                  library[item.itemId],
-                  progress[item.itemId],
-                  downloads[item.itemId],
-                );
-              },
-            ),
+          return Column(
+            children: [
+              if (state.isOffline) _offlineIndicator(context),
+              Expanded(
+                child: items.isEmpty
+                    ? _message(context, ref, '目录为空，先同步一次')
+                    : RefreshIndicator(
+                        onRefresh: () => _sync(context, ref),
+                        child: ListView.separated(
+                          itemCount: items.length,
+                          separatorBuilder: (_, _) => const Divider(height: 1),
+                          itemBuilder: (context, index) {
+                            final item = items[index];
+                            return _tile(
+                              context,
+                              ref,
+                              item,
+                              library[item.itemId],
+                              progress[item.itemId],
+                              downloads[item.itemId],
+                            );
+                          },
+                        ),
+                      ),
+              ),
+            ],
           );
         },
+      ),
+    );
+  }
+
+  Widget _offlineIndicator(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      color: colors.errorContainer.withValues(alpha: 0.45),
+      child: Row(
+        children: [
+          Icon(Icons.error_outline, size: 16, color: colors.onErrorContainer),
+          const SizedBox(width: 4),
+          Text('离线', style: Theme.of(context).textTheme.labelMedium?.copyWith(color: colors.onErrorContainer)),
+        ],
       ),
     );
   }
@@ -146,6 +217,7 @@ class LibraryPage extends ConsumerWidget {
   /// Syncs the catalog, waits for the local reconciliation to finish and tells
   /// the user when server-side deletions removed local packages.
   Future<void> _sync(BuildContext context, WidgetRef ref) async {
+    await ref.read(catalogProvider.future);
     await ref.read(catalogProvider.notifier).sync();
     await ref.read(libraryIndexProvider.notifier).refresh();
     await ref.read(progressProvider.notifier).refresh();
@@ -169,7 +241,7 @@ class LibraryPage extends ConsumerWidget {
     switch (state) {
       case LocalContentState.upToDate:
         return const Tooltip(
-          message: '已下载，可离线阅读',
+          message: '本机已缓存，可离线阅读',
           child: Icon(Icons.offline_pin, color: Colors.green),
         );
       case LocalContentState.needsUpdate:
@@ -302,7 +374,13 @@ class LibraryPage extends ConsumerWidget {
     );
   }
 
-  Widget _message(BuildContext context, WidgetRef ref, String text, {bool isError = false}) {
+  Widget _message(
+    BuildContext context,
+    WidgetRef ref,
+    String text, {
+    bool isError = false,
+    String? buttonText,
+  }) {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(28),
@@ -315,7 +393,7 @@ class LibraryPage extends ConsumerWidget {
               onPressed: () => isError
                   ? context.push('/settings/server')
                   : ref.read(catalogProvider.notifier).sync(),
-              child: Text(isError ? '配置服务器' : '同步目录'),
+              child: Text(buttonText ?? (isError ? '配置服务器' : '同步目录')),
             ),
           ],
         ),
@@ -340,7 +418,7 @@ class _StateChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (label, color) = switch (state) {
-      LocalContentState.upToDate => ('已下载', Colors.green),
+      LocalContentState.upToDate => ('本机已缓存', Colors.green),
       LocalContentState.needsUpdate => ('需更新', Colors.orange),
       LocalContentState.notDownloaded => ('未下载', Theme.of(context).colorScheme.outline),
     };

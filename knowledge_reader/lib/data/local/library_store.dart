@@ -8,6 +8,20 @@ import '../../domain/model/catalog.dart';
 import '../../domain/rule/content_hash.dart';
 import 'package_extractor.dart';
 
+class CatalogCache {
+  const CatalogCache({
+    required this.snapshot,
+    this.etag,
+    this.lastValidatedAt,
+    this.serverBaseUrl,
+  });
+
+  final CatalogSnapshot snapshot;
+  final String? etag;
+  final DateTime? lastValidatedAt;
+  final String? serverBaseUrl;
+}
+
 /// Per-item local state: which package version is active on disk.
 class LocalItemState {
   const LocalItemState({
@@ -115,6 +129,7 @@ class LibraryStore {
   }
 
   File get catalogFile => File(p.join(rootDirectory.path, 'catalog.json'));
+  File get catalogCacheFile => File(p.join(rootDirectory.path, 'catalog-cache.json'));
   File get libraryFile => File(p.join(rootDirectory.path, 'library.json'));
   File get progressFile => File(p.join(rootDirectory.path, 'progress.json'));
   Directory get itemsDirectory => Directory(p.join(rootDirectory.path, 'items'));
@@ -143,6 +158,35 @@ class LibraryStore {
   Future<CatalogSnapshot?> readCatalog() async => _readJson(catalogFile, CatalogSnapshot.fromJson);
 
   Future<void> writeCatalog(CatalogSnapshot snapshot) => _writeJson(catalogFile, snapshot.toJson());
+
+  Future<CatalogCache?> readCatalogCache() async {
+    final json = await _readJsonMap(catalogCacheFile);
+    final snapshotValue = json?['snapshot'];
+    if (json?['cacheSchemaVersion'] == 1 && snapshotValue is Map) {
+      final snapshot = CatalogSnapshot.fromJson(_stringMap(snapshotValue));
+      if (snapshot.schemaVersion == 1) {
+        final rawBaseUrl = json?['serverBaseUrl'];
+        return CatalogCache(
+          snapshot: snapshot,
+          etag: json?['etag'] is String ? json!['etag'] as String : null,
+          lastValidatedAt: DateTime.tryParse('${json?['lastValidatedAt'] ?? ''}')?.toUtc(),
+          serverBaseUrl: rawBaseUrl is String ? rawBaseUrl : null,
+        );
+      }
+    }
+
+    // Older builds stored the bare snapshot in catalog.json.
+    final legacySnapshot = await readCatalog();
+    return legacySnapshot == null ? null : CatalogCache(snapshot: legacySnapshot);
+  }
+
+  Future<void> writeCatalogCache(CatalogCache cache) => _writeJson(catalogCacheFile, {
+        'cacheSchemaVersion': 1,
+        'snapshot': cache.snapshot.toJson(),
+        if (cache.etag != null) 'etag': cache.etag,
+        if (cache.lastValidatedAt != null) 'lastValidatedAt': cache.lastValidatedAt!.toIso8601String(),
+        if (cache.serverBaseUrl != null) 'serverBaseUrl': cache.serverBaseUrl,
+      });
 
   Future<Map<String, LocalItemState>> readLibrary() async {
     final json = await _readJsonMap(libraryFile);

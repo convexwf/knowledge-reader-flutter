@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:knowledge_reader/application/providers.dart';
 import 'package:knowledge_reader/data/local/library_store.dart';
+import 'package:knowledge_reader/data/remote/server_client.dart';
 import 'package:knowledge_reader/domain/model/catalog.dart';
 import 'package:knowledge_reader/features/library/library_page.dart';
 
@@ -42,6 +43,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          serverConfigProvider.overrideWith(() => _FakeServerConfig()),
           catalogProvider.overrideWith(() => _FakeCatalog(CatalogState(
                 snapshot: CatalogSnapshot(schemaVersion: 1, serverTime: now, items: items),
               ))),
@@ -107,7 +109,7 @@ void main() {
       },
     );
 
-    expect(find.text('已下载'), findsOneWidget);
+    expect(find.text('本机已缓存'), findsOneWidget);
     expect(find.text('需更新'), findsOneWidget);
     expect(find.text('未下载'), findsOneWidget);
     expect(find.textContaining('example.com'), findsOneWidget);
@@ -174,6 +176,11 @@ class _FakeCatalog extends CatalogNotifier {
     current = next;
     state = AsyncData(next);
   }
+}
+
+class _FakeServerConfig extends ServerConfigNotifier {
+  @override
+  Future<ServerConfig> build() async => const ServerConfig(baseUrl: '', token: '');
 }
 
 class _FakeLibrary extends LibraryIndexNotifier {

@@ -10,7 +10,7 @@ import 'package:path/path.dart' as p;
 
 import 'support/package_builder.dart';
 
-/// Catalog sync reconciles local packages against the server snapshot.
+/// Explicit catalog sync reconciles local packages against the server snapshot.
 /// These tests pin the safety rule: only a *fresh* snapshot may delete content,
 /// an offline fallback to the cached catalog must never remove anything.
 void main() {
@@ -66,7 +66,9 @@ void main() {
       result: CatalogFetchResult(snapshot: snapshotWith(['url:sha256:kept']), etag: '"etag"'),
     ));
 
-    final state = await container.read(catalogProvider.future);
+    await container.read(catalogProvider.future);
+    await container.read(catalogProvider.notifier).sync();
+    final state = container.read(catalogProvider).value!;
 
     expect(state.fromNetwork, isTrue);
     expect(state.prunedCount, 1);
@@ -80,7 +82,9 @@ void main() {
     await store.writeCatalog(snapshotWith(['url:sha256:kept']));
     final container = containerWith(_FakeClient(error: ServerException('无法连接到服务器')));
 
-    final state = await container.read(catalogProvider.future);
+    await container.read(catalogProvider.future);
+    await container.read(catalogProvider.notifier).sync();
+    final state = container.read(catalogProvider).value!;
 
     expect(state.fromNetwork, isFalse);
     expect(state.prunedCount, 0);

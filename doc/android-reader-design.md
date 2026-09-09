@@ -274,7 +274,8 @@ knowledge-reader-flutter/
 
 ```
 <appSupport>/library/
-├── catalog.json                  # 服务端目录快照缓存（可重建）
+├── catalog-cache.json            # 服务端目录、ETag 与最近验证时间（可重建）
+├── catalog.json                  # 旧版目录缓存；新格式写入成功前作为回退读取
 ├── library.json                  # 已下载 item 与版本指针（可重建）
 ├── progress.json                 # 阅读进度（丢失可接受）
 └── items/
@@ -297,11 +298,11 @@ knowledge-reader-flutter/
 
 | 文件            | 内容                                                                     | 权威性                             |
 | --------------- | ------------------------------------------------------------------------ | ---------------------------------- |
-| `catalog.json`  | 服务端目录快照：item 元数据 + contentHash + 包大小 + 快照时间              | 服务端权威，可随时重建              |
+| `catalog-cache.json` | 服务端目录快照、ETag、最近验证时间与服务地址                         | 服务端权威，可随时重建；写入原子化 |
 | `library.json`  | 每个 item 的本地状态：已下载的 contentHash、解压路径、下载时间、占用空间    | 本地权威，可扫描 `items/` 重建      |
 | `progress.json` | 每个 item 的最后阅读位置：sectionId、section 内偏移、更新时间              | 本地权威，丢失只影响阅读位置        |
 
-三份文件都只保存可重建的信息，这是第 5.4 节结论成立的前提。文件统一带 `schemaVersion` 字段；版本不匹配时按可重建策略处理：`catalog.json` 直接丢弃重拉，`library.json` 扫描目录重建，`progress.json` 丢弃重建。
+目录缓存文件只保存可重建的信息。客户端优先读取 `catalog-cache.json`；旧版只含快照的 `catalog.json` 作为迁移回退。`library.json` 扫描目录重建，`progress.json` 丢弃重建。
 
 ### 5.3 写入与原子性
 
@@ -435,8 +436,10 @@ If-None-Match: "<snapshotEtag>"
 
 约定：
 
-- 一次返回全量快照，客户端整份替换本地 `catalog.json`，不做翻页。
+- 一次返回全量快照，客户端整份替换本地 `catalog-cache.json`，不做翻页。
 - 响应带 `ETag`；客户端回传 `If-None-Match`，未变化时服务端返回 `304`，客户端跳过整轮比对。
+- 应用启动先读取并展示本地快照，再后台执行一次目录请求。已显示的目录在同步期间保持可用；右上角刷新按钮显示请求进度。同步失败时保留缓存并显示感叹号图标与“离线”，后续由用户点击刷新按钮重试，不自动重试。
+- `catalog-cache.json` 原子保存快照、ETag、最近验证时间和服务基址。冷启动时可使用缓存的 ETag；切换服务基址后不向新服务发送旧 ETag。
 - 该端点只返回元数据，不夹带正文。
 - `packageBytes` 是包内文件未压缩字节总和（`document.json` 加 `markdown.md` 加 `assets/**`），不是 zip 压缩后的体积。服务端在写入 item 时就算好并落库，快照查询不再重新打包；历史数据在首次查询时惰性补齐。
 - 客户端以 `itemId` 与 `contentHash` 做本地差异：快照中有而本地没有表示新增；`contentHash` 不同表示内容已变、需要重新下载离线包；本地有而快照中没有表示已删除，客户端清理对应的离线包。
@@ -493,7 +496,7 @@ sequenceDiagram
   U->>S: 打开应用（已配置服务器）
   S->>A: GET /api/sync/catalog
   A-->>S: items（全量快照）
-  S->>F: 写入 catalog.json
+  S->>F: 写入 catalog-cache.json
   U->>S: 在库列表中选择一个 item
   S->>A: GET /api/items/{itemId}/package
   A-->>S: 200 zip
@@ -531,7 +534,7 @@ flowchart TD
 
 ### 7.3 内容更新
 
-服务端重解析（`/api/items/:itemId/reparse`）或来源更新后，`contentHash` 变化。客户端同步时比对 `catalog.json` 与 `library.json` 中的 hash，得到待下载集合，再按第 7.2 节流程替换。
+服务端重解析（`/api/items/:itemId/reparse`）或来源更新后，`contentHash` 变化。客户端同步时比对 `catalog-cache.json` 与 `library.json` 中的 hash，得到待下载集合，再按第 7.2 节流程替换。
 
 替换后需要处理进度定位：若 `progress.json` 记录的 `sectionId` 在新文档中不存在，按"章节标题匹配 → 回退到文档开头"的顺序降级，并把结果写回进度文件。
 
@@ -561,7 +564,7 @@ flowchart TD
 | ---------------------------- | --------------- | ------------------------------------------------ |
 | `serverConfigProvider`       | `Notifier`      | 服务器地址与 token，读写安全存储                  |
 | `serverClientProvider`       | `Provider`      | 依据配置构造 `ServerClient`，配置变更时重建        |
-| `catalogProvider`            | `AsyncNotifier` | 目录快照与同步状态                                |
+| `catalogProvider`            | `AsyncNotifier` | 本地目录快照与在线同步状态；先读缓存，远程刷新单独触发 |
 | `libraryProvider`            | `AsyncNotifier` | 本地已下载内容与版本指针                           |
 | `downloadControllerProvider` | `Notifier`      | 下载队列、并发控制、单 item 进度                   |
 | `readerControllerProvider`   | `Family`        | 按 itemId 加载文档、构建目录树、维护当前进度        |
@@ -584,8 +587,8 @@ flowchart TD
 
 库列表（`/library`）：
 
-- 顶部：服务器状态（在线/离线/未配置）、同步按钮、搜索入口。
-- 列表项：标题、来源类型标识、更新时间、离线状态（未下载/已下载/需更新）、占用大小。
+- 顶部：同步按钮；目录同步失败时显示感叹号图标与“离线”，不隐藏缓存列表。
+- 列表项：标题、来源类型标识、更新时间、本机缓存状态（未下载/本机已缓存/需更新）、占用大小。
 - v1 支持按更新时间排序；本地不做过滤，检索走在线 `/api/search`。
 
 阅读器（`/reader/:itemId`）：
@@ -618,7 +621,7 @@ flowchart TD
 
 | 场景                        | 表现                            | 处理                                                       |
 | --------------------------- | ------------------------------- | ---------------------------------------------------------- |
-| 未配置服务器                | 库列表为空                      | 引导进入设置页                                              |
+| 未配置服务器                | 有缓存时显示本地目录并标记离线；无缓存时显示配置引导 | 用户配置服务器后手动同步目录                         |
 | token 失效（401）            | 所有请求失败                    | 标记配置失效并提示重新填写 token，不清空已下载内容            |
 | 网络不可用                  | 目录刷新失败                    | 展示本地目录与已下载内容，顶部提示离线状态                    |
 | 磁盘空间不足                | 下载前预检失败                  | 提示所需空间并提供清理入口，不进入下载流程                    |

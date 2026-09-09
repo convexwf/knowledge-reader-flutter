@@ -72,13 +72,22 @@ Provider<ServerClient?> serverClientProvider = Provider<ServerClient?>((ref) {
 class CatalogState {
   const CatalogState({
     required this.snapshot,
+    this.hasSnapshot = true,
     this.etag,
+    this.serverBaseUrl,
+    this.lastValidatedAt,
     this.fromNetwork = false,
     this.prunedCount = 0,
+    this.isOffline = false,
+    this.isSyncing = false,
+    this.syncError,
   });
 
   final CatalogSnapshot snapshot;
+  final bool hasSnapshot;
   final String? etag;
+  final String? serverBaseUrl;
+  final DateTime? lastValidatedAt;
 
   /// True only when the snapshot came from a 200 response in this session.
   /// Cached fallbacks must never trigger destructive reconciliation.
@@ -86,52 +95,154 @@ class CatalogState {
 
   /// Local packages removed because the server no longer lists them.
   final int prunedCount;
+
+  final bool isOffline;
+  final bool isSyncing;
+  final String? syncError;
+
+  CatalogState copyWith({
+    CatalogSnapshot? snapshot,
+    bool? hasSnapshot,
+    String? etag,
+    bool clearEtag = false,
+    String? serverBaseUrl,
+    bool clearServerBaseUrl = false,
+    DateTime? lastValidatedAt,
+    bool? fromNetwork,
+    int? prunedCount,
+    bool? isOffline,
+    bool? isSyncing,
+    String? syncError,
+    bool clearSyncError = false,
+  }) =>
+      CatalogState(
+        snapshot: snapshot ?? this.snapshot,
+        hasSnapshot: hasSnapshot ?? this.hasSnapshot,
+        etag: clearEtag ? null : etag ?? this.etag,
+        serverBaseUrl: clearServerBaseUrl ? null : serverBaseUrl ?? this.serverBaseUrl,
+        lastValidatedAt: lastValidatedAt ?? this.lastValidatedAt,
+        fromNetwork: fromNetwork ?? this.fromNetwork,
+        prunedCount: prunedCount ?? this.prunedCount,
+        isOffline: isOffline ?? this.isOffline,
+        isSyncing: isSyncing ?? this.isSyncing,
+        syncError: clearSyncError ? null : syncError ?? this.syncError,
+      );
 }
 
 class CatalogNotifier extends AsyncNotifier<CatalogState> {
-  String? _etag;
+  Future<void>? _syncOperation;
 
   @override
   Future<CatalogState> build() async {
     final store = await ref.watch(libraryStoreProvider.future);
-    final cached = await store.readCatalog();
-    final client = ref.watch(serverClientProvider);
+    final cached = await store.readCatalogCache();
+    return CatalogState(
+      snapshot: cached?.snapshot ?? CatalogSnapshot(
+        schemaVersion: 1,
+        serverTime: DateTime.now().toUtc(),
+        items: const [],
+      ),
+      hasSnapshot: cached != null,
+      etag: cached?.etag,
+      serverBaseUrl: cached?.serverBaseUrl,
+      lastValidatedAt: cached?.lastValidatedAt,
+    );
+  }
+
+  Future<void> sync() {
+    final pending = _syncOperation;
+    if (pending != null) return pending;
+
+    final operation = _sync();
+    _syncOperation = operation;
+    return operation.whenComplete(() {
+      if (identical(_syncOperation, operation)) _syncOperation = null;
+    });
+  }
+
+  Future<void> _sync() async {
+    final current = state.value;
+    if (current == null) return;
+
+    state = AsyncData(current.copyWith(isSyncing: true, prunedCount: 0));
+    final client = ref.read(serverClientProvider);
     if (client == null) {
-      if (cached == null) throw ServerException('尚未配置服务器');
-      return CatalogState(snapshot: cached);
+      _markOffline(current, '尚未配置服务器');
+      return;
     }
+
     try {
-      final result = await client.fetchCatalog(etag: _etag);
-      if (result.notModified && cached != null) {
-        _etag = result.etag;
-        return CatalogState(snapshot: cached, etag: result.etag);
+      final store = await ref.read(libraryStoreProvider.future);
+      final sameServer = current.serverBaseUrl == client.config.normalizedBaseUrl;
+      final requestEtag = sameServer ? current.etag : null;
+      final result = await client.fetchCatalog(etag: requestEtag);
+      final now = DateTime.now().toUtc();
+
+      if (result.notModified) {
+        if (!current.hasSnapshot || requestEtag == null) {
+          throw ServerException('服务器返回了无缓存可用的 304');
+        }
+        final etag = result.etag ?? requestEtag;
+        await store.writeCatalogCache(CatalogCache(
+          snapshot: current.snapshot,
+          etag: etag,
+          lastValidatedAt: now,
+          serverBaseUrl: client.config.normalizedBaseUrl,
+        ));
+        state = AsyncData((state.value ?? current).copyWith(
+          etag: etag,
+          clearEtag: etag == null,
+          serverBaseUrl: client.config.normalizedBaseUrl,
+          lastValidatedAt: now,
+          fromNetwork: false,
+          prunedCount: 0,
+          isOffline: false,
+          isSyncing: false,
+          clearSyncError: true,
+        ));
+        return;
       }
-      final snapshot = result.snapshot ?? cached;
+
+      final snapshot = result.snapshot;
       if (snapshot == null) throw ServerException('服务器未返回目录');
-      await store.writeCatalog(snapshot);
-      // Reconcile local packages against a fresh snapshot only: a cached
-      // fallback must never delete content that still exists on the server.
-      var pruned = 0;
-      if (result.snapshot != null) {
-        final keep = snapshot.items.map((item) => item.itemId).toSet();
-        pruned = (await store.pruneMissing(keep)).length;
-      }
-      _etag = result.etag;
-      return CatalogState(
+      await store.writeCatalogCache(CatalogCache(
         snapshot: snapshot,
         etag: result.etag,
-        fromNetwork: result.snapshot != null,
+        lastValidatedAt: now,
+        serverBaseUrl: client.config.normalizedBaseUrl,
+      ));
+
+      // Reconcile local packages only after receiving a fresh full snapshot.
+      final keep = snapshot.items.map((item) => item.itemId).toSet();
+      final pruned = (await store.pruneMissing(keep)).length;
+      state = AsyncData((state.value ?? current).copyWith(
+        snapshot: snapshot,
+        hasSnapshot: true,
+        etag: result.etag,
+        clearEtag: result.etag == null,
+        serverBaseUrl: client.config.normalizedBaseUrl,
+        lastValidatedAt: now,
+        fromNetwork: true,
         prunedCount: pruned,
-      );
-    } on ServerException {
-      if (cached != null) return CatalogState(snapshot: cached);
-      rethrow;
+        isOffline: false,
+        isSyncing: false,
+        clearSyncError: true,
+      ));
+    } on ServerException catch (error) {
+      _markOffline(current, error.message);
+    } catch (error) {
+      _markOffline(current, _shortError(error));
     }
   }
 
-  Future<void> sync() async {
-    state = const AsyncLoading();
-    state = await AsyncValue.guard(build);
+  void _markOffline(CatalogState fallback, String message) {
+    state = AsyncData((state.value ?? fallback).copyWith(
+      isOffline: true,
+      isSyncing: false,
+      syncError: message,
+      fromNetwork: false,
+      prunedCount: 0,
+    ));
   }
 }
 
