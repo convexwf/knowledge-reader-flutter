@@ -98,6 +98,24 @@ void main() {
 
       expect(find.text('Android Smoke Article'), findsWidgets);
       expect(find.byIcon(Icons.list_alt), findsOneWidget);
+
+      // Open the mobile tab overview, create a list tab, then switch back to
+      // the reader and confirm closing that list selects its left neighbor.
+      await tester.tap(find.byKey(const ValueKey('open-tab-overview')));
+      await waitFor(tester, find.text('标签页 1/5'));
+      expect(find.text('当前'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('new-tab-card')));
+      await waitFor(tester, find.text('知识库'));
+      await tester.tap(find.byKey(const ValueKey('open-tab-overview')));
+      await waitFor(tester, find.text('标签页 2/5'));
+      expect(find.text('Android Smoke Article'), findsOneWidget);
+      expect(find.text('当前'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('关闭标签页').last);
+      await waitFor(tester, find.text('标签页 1/5'));
+      await tester.tap(find.text('Android Smoke Article'));
+      await waitFor(tester, richTextContaining('offline reader smoke fixture'));
     } finally {
       if (fixtureItemId.isNotEmpty) {
         await dio.delete<void>(

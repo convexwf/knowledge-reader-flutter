@@ -63,11 +63,13 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     unawaited(_saveProgress());
     final pendingLocation = _pendingLocation;
     if (pendingLocation != null) {
-      _readerTabsNotifier.updateLocation(
-        widget.tabId,
-        widget.item.itemId,
-        pendingLocation,
-      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _readerTabsNotifier.updateLocation(
+          widget.tabId,
+          widget.item.itemId,
+          pendingLocation,
+        );
+      });
     }
     _positionsListener.itemPositions.removeListener(_scheduleProgressSave);
     super.dispose();
