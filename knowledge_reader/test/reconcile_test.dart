@@ -19,7 +19,7 @@ void main() {
   final now = DateTime.utc(2026, 9, 13);
 
   CatalogSnapshot snapshotWith(List<String> itemIds) => CatalogSnapshot(
-        schemaVersion: 1,
+        schemaVersion: 2,
         serverTime: now,
         items: [
           for (final itemId in itemIds)

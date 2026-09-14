@@ -1,7 +1,7 @@
 /// Inline text parser implementing the contract in `doc/rendering-layer.md`.
 ///
 /// Grammar (normalized form): `**strong**`, `_emphasis_`, `` `code` ``,
-/// `[label](href)`, `$math$`, soft line breaks, plus the lenient aliases
+/// `[label](href)`, `$inlineMath$`, `$$displayMath$$`, soft line breaks, plus the lenient aliases
 /// `*em*`, `__strong__`, `***strong em***`, `~~strike~~`, `![alt](src)`
 /// and bare `http(s)` autolinks.
 library;
@@ -22,6 +22,11 @@ class CodeToken extends InlineToken {
 
 class MathToken extends InlineToken {
   const MathToken(this.value);
+  final String value;
+}
+
+class DisplayMathToken extends InlineToken {
+  const DisplayMathToken(this.value);
   final String value;
 }
 
@@ -150,10 +155,22 @@ List<InlineToken> _parseStructural(String text) {
       }
     }
 
-    if (char == r'$') {
+    if (char == r'$' && text.startsWith(r'$$', index)) {
+      final end = text.indexOf(r'$$', index + 2);
+      if (end > index + 2) {
+        flush();
+        tokens.add(DisplayMathToken(text.substring(index + 2, end).trim()));
+        index = end + 2;
+        continue;
+      }
+    }
+
+    if (char == r'$' && !text.startsWith(r'$$', index)) {
       final end = text.indexOf(r'$', index + 1);
       final newline = text.indexOf('\n', index + 1);
-      if (end > index && (newline == -1 || end < newline)) {
+      if (end > index + 1 &&
+          (newline == -1 || end < newline) &&
+          !text.startsWith(r'$$', end)) {
         flush();
         tokens.add(MathToken(text.substring(index + 1, end)));
         index = end + 1;

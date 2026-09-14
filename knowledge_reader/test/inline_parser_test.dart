@@ -38,6 +38,8 @@ Map<String, dynamic> _encodeToken(InlineToken token) {
       return {'type': 'code', 'value': value};
     case MathToken(:final value):
       return {'type': 'math', 'value': value};
+    case DisplayMathToken(:final value):
+      return {'type': 'display_math', 'value': value};
     case SoftBreakToken():
       return {'type': 'soft_break'};
     case StrongToken(:final children):

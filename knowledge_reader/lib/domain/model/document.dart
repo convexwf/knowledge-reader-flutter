@@ -27,6 +27,46 @@ class KnowledgeDocument {
   String get title => meta.title;
 }
 
+/// Manually maintained outline shipped in the v2 offline package.
+class DocumentOutline {
+  const DocumentOutline({required this.formatVersion, required this.docId, required this.entries});
+
+  final int formatVersion;
+  final String docId;
+  final List<DocumentOutlineEntry> entries;
+
+  factory DocumentOutline.fromJson(Map<String, dynamic> json) {
+    final formatVersion = (json['formatVersion'] ?? 0) as int;
+    final docId = (json['docId'] ?? '') as String;
+    final rawEntries = json['entries'];
+    if (formatVersion != 1 || rawEntries is! List<dynamic>) {
+      throw const FormatException('unsupported or malformed outline.json');
+    }
+    final entries = <DocumentOutlineEntry>[];
+    for (final rawEntry in rawEntries) {
+      final entry = _stringMap(rawEntry);
+      final title = entry['title'];
+      final level = entry['level'];
+      final target = entry['target'];
+      if (title is! String || title.trim().isEmpty ||
+          level is! int || level < 1 || level > 6 ||
+          target is! String || target.trim().isEmpty) {
+        throw const FormatException('outline.json contains an invalid entry');
+      }
+      entries.add(DocumentOutlineEntry(title: title, level: level, target: target));
+    }
+    return DocumentOutline(formatVersion: formatVersion, docId: docId, entries: entries);
+  }
+}
+
+class DocumentOutlineEntry {
+  const DocumentOutlineEntry({required this.title, required this.level, required this.target});
+
+  final String title;
+  final int level;
+  final String target;
+}
+
 class DocumentMeta {
   const DocumentMeta({
     required this.title,

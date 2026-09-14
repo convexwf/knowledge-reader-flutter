@@ -7,7 +7,7 @@
 | **文档标题** | 渲染层实现说明（Document sections 到原生 Flutter）              |
 | **文档版本** | v1.0                                                          |
 | **创建日期** | 2026-09-01                                                    |
-| **更新日期** | 2026-09-12                                                    |
+| **更新日期** | 2026-10-13                                                    |
 | **文档作者** | convexwf                                                      |
 | **文档类型** | 实现说明                                                      |
 | **参考资料** | `android-reader-design.md`、`knowledge-suite` 的 `reader-renderer.ts` 与 `parser.ts` |
@@ -139,7 +139,7 @@ flowchart LR
 | --------------- | ---------------------------------------------------------------- |
 | `DocumentModel` | 文档元信息、章节树、`sectionId` 到索引的映射                        |
 | `SectionBlock`  | 单个 section 的原始数据加派生数据（索引、锚点、所属标题路径）        |
-| `InlineToken`   | 内联解析结果：`text`、`code`、`strong`、`em`、`del`、`link`、`math`、`break` |
+| `InlineToken`   | 内联解析结果：`text`、`code`、`strong`、`em`、`del`、`link`、`math`、`displayMath`、`break` |
 | `HeadingNode`   | 目录树节点：`level`、`title`、`sectionId`、`children`               |
 
 ## 4 内联语法规范
@@ -157,6 +157,7 @@ flowchart LR
 | 行内代码 | 反引号包裹       | `` `value` ``     | 内容中的反引号转义为 `\``                                    |
 | 链接     | `[label](href)` | `[文档](https://…)` | label 中的 `[` 与 `]` 需转义；href 必须是绝对 URL           |
 | 行内数学 | `$tex$`         | `$a^2+b^2$`       | 内容中不含换行                                              |
+| 块级数学 | `$$tex$$`       | `$$\frac{a}{b}$$` | 可跨行；公式单独占一块                                      |
 | 软换行   | `\n`            | 段落内的换行       | 由原始 `<br>` 转换而来                                      |
 | 图片     | 不产生          | —                 | 图片一律走 `figure` section，不写在段落文本里                |
 
@@ -194,7 +195,7 @@ flowchart LR
 
 解析顺序固定为：
 
-1. 结构标记扫描：行内代码、图片、链接、行内数学。这些标记优先于强调标记。
+1. 结构标记扫描：行内代码、图片、链接、块级数学、行内数学。这些标记优先于强调标记。
 2. 文本片段中的强调匹配：按 `***`、`___`、`**`、`__`、`*`、`_`、`~~` 的顺序尝试。
 3. 反转义：把 `\x` 还原为字面字符 `x`。
 
@@ -205,7 +206,7 @@ flowchart LR
 | 输入情形                        | 渲染行为                                                        |
 | ------------------------------- | --------------------------------------------------------------- |
 | 段落中出现 `![alt](url)`         | 渲染为行内图片，宽度不超过可用宽度，图注使用 alt 文本             |
-| 出现 `$$…$$` 块级数学            | 渲染为独立等宽数学块（跨行的 `$$` 需被识别为块级，见第 4.6 节 D1） |
+| 出现 `$$…$$` 块级数学            | 按块级 TeX 公式排版；过宽时允许公式块横向滚动                     |
 | 出现 HTML 标签                   | 按纯文本显示，不解析、不执行                                      |
 | 出现引用式链接 `[a][b]`           | 按纯文本显示                                                      |
 | 出现表格、脚注、任务列表等扩展语法  | 按纯文本显示                                                      |
@@ -220,27 +221,25 @@ flowchart LR
 | 通道              | 当前产出                                                          | 规范目标                       |
 | ----------------- | ----------------------------------------------------------------- | ------------------------------ |
 | HTML 抓取（站点适配器与 DOM 回退路径） | `[label](href)`、`![alt](src)`、`` `code` ``、`**bold**`、`_em_`、`\n`；数学见下方说明 | 作为规范化形式的基线 |
-| HTML 抓取（defuddle 路径，默认选中） | 文本、链接、强调与代码正常；数学被破坏（行内退化、块级丢失） | 修复后与规范形式一致 |
+| HTML 抓取（defuddle 路径，默认选中） | 文本、链接、强调与代码正常；MathML 可能把 TeX 放入 `data-latex` | 可提取 TeX 时按规范形式渲染；缺失 TeX 的输入需服务端修复 |
 | EPUB 导入         | 纯文本（强调、链接、代码、数学在转换时被拍平）                      | 补齐规范化形式的内联标记        |
 | Markdown 导入     | 原样透传 Markdown 源码，可能是任意 CommonMark 写法                  | 归一为规范化形式               |
 
-数学在 defuddle 路径上的具体表现：defuddle 会重写 `<math>`，删除 `annotation[encoding="application/x-tex"]` 的 `encoding` 属性，并把 TeX 放进 `data-latex` 属性。服务端 `mathText()` 只识别 `encoding` 与 `alttext`，因此取不到 TeX，行内数学退化为拼接子节点文本（注解文本加 `mi`/`mo`/`mi` 文本，出现重复），独立块级公式则因选择器不含 `math` 而整段丢失。证据见 fixture `math-inline-and-display` 与第 4.6 节。
+服务器提供 TeX 时会序列化为 `$tex$` 或 `$$tex$$`。Reader 使用 `flutter_math_fork` 将 TeX 渲染为数学排版；不支持的 TeX 降级为原始公式文本，不阻断 section 渲染。Reader 无法恢复服务端解析时已丢弃的公式内容。
 
 以上差异都属于服务端解析器的问题，客户端不为此分叉渲染逻辑；客户端只按第 4.2 节的宽容规则覆盖常见写法。
 
-### 4.6 已知缺陷与处理决定
+### 4.6 当前输入限制与客户端处理
 
 | 编号 | 现象                              | 起因                                                                   | 处理决定                                                                 |
 | ---- | --------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| D1   | 行内数学退化为纯文本且内容重复       | defuddle 重写 `<math>`：删除 `annotation[encoding="application/x-tex"]` 的 `encoding`，把 TeX 放进 `data-latex`；`mathText()` 只识别 `encoding` 与 `alttext`，取不到 TeX 后回退为拼接子节点文本 | 服务端优先读取 `data-latex`；修复前客户端按纯文本渲染 |
-| D2   | 独立块级公式整段丢失                | `SECTION_NODE_SELECTOR` 不含 `math`，块级 `<math display="block">` 不会被遍历成 section | 服务端把块级数学产出为独立 section；客户端按块级数学块渲染 |
-| D3   | 段落内嵌块级公式变成跨行文本         | 现实现把 display math 渲染为 `\n$$\n…\n$$\n` 字符串拼进所在段的 `content` | 与 D2 一并改为独立 section；过渡期客户端识别 `$$` 包块并渲染为独立数学块 |
-| D4   | 段落内图片渲染成 `!` 加一个链接      | `![alt](url)` 中的 `[alt](url)` 被链接规则先命中                          | 解析器按"图片先于链接"的顺序匹配                                          |
-| D5   | EPUB 书籍正文没有可点击链接          | EPUB 通道在转换时丢弃链接与强调                                          | 服务端修复；客户端不针对来源类型做特殊处理                                 |
-| D6   | 嵌套强调渲染破损                    | 服务端未转义内容中的 `**` 与 `_`                                          | 客户端限制一层强调；服务端在产出时补转义                                   |
-| D7   | 转义字符在 web 端又被解析成标记      | web 渲染先反转义再跑强调匹配，`\_literal\_` 会变成斜体                      | 按第 4.3 节，转义必须是权威的：Android 端在扫描阶段就把转义字符落成文本，不再参与强调匹配；web 端后续按同一规则修正 |
-
-D1 到 D3 由 fixture `math-inline-and-display` 固定为回归基线：该用例当前断言的是"缺陷现状"，服务端修复数学产出后必须同步重新生成期望文件，并同步更新本节与第 4.1 节。
+| D1   | defuddle 产出的行内公式 TeX 可能缺失      | 页面处理会把 TeX 放入 `data-latex`；服务端提取目前只读 MathML annotation 与 `alttext` | 服务端需读取 `data-latex`；Reader 对已收到的 TeX 使用公式排版引擎       |
+| D2   | 独立 `<math display="block">` 可能未进入文档 | section 选择器不遍历独立 `math` 元素                                   | 服务端需把公式写入 section；Reader 对 `$$…$$` 内容按块级样式渲染         |
+| D3   | 段落中的块级公式曾被串接为带 `$$` 的文本    | display math 编码在 section.content 中                                  | Reader 将 `$$…$$` 拆成独立显示块；服务端之后可改为独立 section           |
+| D4   | 行内图片被链接规则拆成感叹号和链接         | `![alt](url)` 中的 `[alt](url)` 被链接规则先命中                         | 解析器先识别图片，再识别普通链接                                         |
+| D5   | EPUB 书籍正文没有可点击链接               | EPUB 通道在转换时丢弃链接与强调                                          | 服务端修复；客户端不针对来源类型做特殊处理                               |
+| D6   | 嵌套强调渲染破损                         | 服务端未转义内容中的 `**` 与 `_`                                          | 客户端限制一层强调；服务端在产出时补转义                                 |
+| D7   | 转义字符在 web 端又被解析成标记           | web 渲染先反转义再跑强调匹配，`\_literal\_` 会变成斜体           | Android 扫描阶段直接生成字面文本 token；web 端需按同一规则修正           |
 
 规范或语料发生变更时，顺序固定为：先更新本章与共享语料（第 9 章），再改两端实现。
 
@@ -299,7 +298,18 @@ List<InlineToken> parseInline(String text) {
       }
     }
 
-    // 5. 行内数学：单行，遇到换行结束
+    // 5. 块级数学：允许跨行，先于行内数学识别
+    if (text.startsWith('$$', i)) {
+      final end = text.indexOf('$$', i + 2);
+      if (end > i + 2) {
+        flushText(buffer, tokens);
+        tokens.add(InlineToken.displayMath(text.substring(i + 2, end).trim()));
+        i = end + 2;
+        continue;
+      }
+    }
+
+    // 6. 行内数学：单行，遇到换行结束
     if (ch == r'$') {
       final end = text.indexOf(r'$', i + 1);
       final newline = text.indexOf('\n', i + 1);
@@ -345,8 +355,9 @@ List<InlineToken> parseInline(String text) {
 | 链接 label        | label 内部可以再包含强调标记，按同一规则递归解析                        |
 | label 转义        | 服务端把 label 中的 `[`、`]` 转义为 `\[`、`\]`，客户端反转义后显示字面 |
 | 行内数学          | 只识别单行 `$…$`，跨行的 `$` 不构成数学                                |
+| 块级数学          | 识别成独立 display widget；公式宽于可用区域时仅公式块横向滚动            |
 | autolink          | 匹配 `http(s)://` 起始的连续非空白串，并去掉尾部的 `.,;:!?)`           |
-| 公式文字          | v1 以等宽文本呈现，不引入公式排版引擎                                   |
+| 公式排版          | `flutter_math_fork` 渲染 TeX；行内用 text 样式，块级用 display 样式       |
 
 `slugify` 的实现逐字符对齐 web 端：
 
@@ -580,6 +591,7 @@ Token 类型与字段：
 | `link`       | `href`、`children`                                        |
 | `inline_image` | `src`、`alt`                                            |
 | `math`       | `value`                                                  |
+| `display_math` | `value`                                                 |
 | `soft_break` | 无                                                       |
 
 断言方式：两端各自实现"输入字符串到 token 序列"的解析函数，测试逐条比较解析结果与 `tokens` 字段。渲染层其余测试（golden、widget）建立在这层解析结果之上，因此只要语料通过，两端的内联行为就保持一致。

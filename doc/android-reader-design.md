@@ -7,7 +7,7 @@
 | **文档标题** | Knowledge Reader Android 客户端技术方案                                     |
 | **文档版本** | v1.0                                                                        |
 | **创建日期** | 2026-09-01                                                                  |
-| **更新日期** | 2026-09-12                                                                  |
+| **更新日期** | 2026-10-14                                                                  |
 | **文档作者** | convexwf                                                                    |
 | **文档类型** | 技术设计                                                                    |
 | **参考资料** | `rendering-layer.md`、`knowledge-suite` 仓库的 `knowledge-ingest-server` 源码 |
@@ -65,7 +65,7 @@ Knowledge Reader 是 `knowledge-suite` 的 Android 阅读客户端。它把服�
 - 原生渲染：正文由 Flutter widget 渲染，不使用 WebView。渲染规则见 `rendering-layer.md`。
 - 离线优先：目录（catalog）在线获取，内容按 item 下载到本地，下载完成后完全离线可读。
 - 原子更新：任意时刻中断下载、解压或替换，都不会留下半新半旧的文档内容。
-- 可预期阅读体验：字号、行距、主题、目录跳转、进度恢复由客户端控制，不受服务端渲染结果影响。
+- 可预期阅读体验：服务端维护并下发文档目录；字号、行距、主题、目录展示与跳转、进度恢复由客户端控制。
 
 ### 1.2 非目标
 
@@ -74,7 +74,6 @@ Knowledge Reader 是 `knowledge-suite` 的 Android 阅读客户端。它把服�
 - 不做网页剪藏（clipper）：`/api/ingest/*`、`/api/batch/*`、`/api/import/*` 等写入端点不在客户端调用范围内。
 - 不做 AI 摘要：`/api/tasks/:taskId` 系列不接入。
 - 不做注解：高亮、笔记、书签、标签的读写不接入。
-- 不做多设备进度同步：进度只落在本机，服务端不存进度。
 - 不做离线全文检索：v1 的搜索只走在线 `/api/search`。
 - 不做增量同步：目录同步只采用全量快照加 `ETag`，不引入游标、变更时间参数与删除墓碑，理由见第 6.4 节。
 - iOS、桌面端不作为 v1 交付目标。代码保持平台无关，但不为其做构建验证。
@@ -95,7 +94,7 @@ Knowledge Reader 是 `knowledge-suite` 的 Android 阅读客户端。它把服�
 
 ### 2.2 服务端 API 现状
 
-客户端 v1 依赖的读侧端点：
+客户端使用的读侧端点：
 
 | 端点                                                   | 用途                       | v1 依赖方式            |
 | ------------------------------------------------------ | -------------------------- | ---------------------- |
@@ -120,12 +119,19 @@ Knowledge Reader 是 `knowledge-suite` 的 Android 阅读客户端。它把服�
 EPUB 不会形成集合：一整本书是一个 item，章节是同一文档中的 section。因此书内翻章靠文档内章节导航，集合导航只用于批量抓取产生的文档集。
 | `GET /api/search?q=`                                   | 在线全文检索                | 在线搜索               |
 
-客户端需要的两个新端点（见第 6 章）：
+客户端需要的同步端点（见第 6 章）：
 
 | 端点                             | 用途                       |
 | -------------------------------- | -------------------------- |
 | `GET /api/sync/catalog`          | 目录快照（含内容指纹）      |
 | `GET /api/items/:itemId/package` | 单 item 离线包（zip）       |
+
+阅读进度同步端点：
+
+| 端点 | 用途 |
+| --- | --- |
+| `GET /api/items/:itemId/reading-progress` | 获取当前共享进度快照 |
+| `PUT /api/items/:itemId/reading-progress` | 按 revision 条件写入 section 位置 |
 
 ### 2.3 本地联调
 
@@ -238,6 +244,7 @@ knowledge-reader-flutter/
 | 本地路径 | `path_provider` + `path`     | 2.1.6 / 1.9.1 | 应用私有目录定位与路径拼接                               |
 | 压缩包   | `archive`                    | 4.2.0         | zip 解压，配合路径校验实现安全解包                        |
 | 哈希     | `crypto`                     | 3.0.7         | 与契约一致的 SHA-256                                     |
+| 数学排版 | `flutter_math_fork`           | 0.7.4         | 在 Flutter 中排版 TeX 行内公式与块级公式                  |
 | 序列化   | `json_serializable`          | 6.14.1        | 字段映射代码生成，避免手写映射漂移                        |
 | 不变模型 | `freezed`（可选）            | 4.0.1         | 不可变与 `copyWith`；若模板膨胀可改用纯 final 类          |
 | 列表跳转 | `scrollable_positioned_list`  | 0.3.8         | 目录按 index 跳转到任意 section                          |
@@ -284,6 +291,7 @@ knowledge-reader-flutter/
         │   ├── manifest.json
         │   ├── document.json
         │   ├── markdown.md
+        │   ├── outline.json
         │   └── assets/<assetId>
         └── ...
 
@@ -300,9 +308,9 @@ knowledge-reader-flutter/
 | --------------- | ------------------------------------------------------------------------ | ---------------------------------- |
 | `catalog-cache.json` | 服务端目录快照、ETag、最近验证时间与服务地址                         | 服务端权威，可随时重建；写入原子化 |
 | `library.json`  | 每个 item 的本地状态：已下载的 contentHash、解压路径、下载时间、占用空间    | 本地权威，可扫描 `items/` 重建      |
-| `progress.json` | 每个 item 的最后阅读位置：sectionId、section 内偏移、更新时间              | 本地权威，丢失只影响阅读位置        |
+| `progress.json` | sectionId、设备内偏移、服务端 revision、同步状态与更新时间               | 本地进度队列和恢复位置，丢失可从服务端恢复 section |
 
-目录缓存文件只保存可重建的信息。客户端优先读取 `catalog-cache.json`；旧版只含快照的 `catalog.json` 作为迁移回退。`library.json` 扫描目录重建，`progress.json` 丢弃重建。
+目录缓存文件只保存可重建的信息。客户端优先读取 `catalog-cache.json`；`library.json` 扫描目录重建。`progress.json` 保存尚未同步的位置及设备内偏移；从未记录过进度时可从服务端快照恢复 section。
 
 ### 5.3 写入与原子性
 
@@ -352,16 +360,17 @@ sequenceDiagram
 
 `contentHash` 表示一个 item 当前内容的指纹，用于判断本地副本是否过期，以及校验离线包完整性。
 
-计算方式：
+设 `coreEntries` 为 `document.json`、`markdown.md` 和 `assets/**`。按路径排序并拼接 `"<path>\0<sha256>\n"`，沿用文件清单算法计算 `coreHash`。对稳定序列化的 `outline.json` 字节单独计算 `outlineHash`。最终指纹为：
 
-1. 取包内参与计算的所有文件，按路径字符串升序排序。
-2. 对每个文件计算 `sha256(文件字节)`，得到十六进制小写摘要。
-3. 将 `"<path>\0<sha256>\n"` 按排序结果依次拼接，得到规范化清单字符串。
-4. 对清单字符串做 `sha256`，输出十六进制小写字符串，即 `contentHash`。
+```text
+contentHash = SHA256(UTF8("knowledge-package-v2\n" + coreHash + "\n" + outlineHash + "\n"))
+```
 
 约定：
 
-- 参与计算的文件是除 `manifest.json` 之外的全部包内文件，即 `document.json`、`markdown.md`、`assets/**`。
+- `outline.json` 是 package v2 的必需文件；最终 hash 同时覆盖文档包与 Outline。
+- `outline.json` 使用服务端校验后的 Outline 内容，递归排序 JSON 对象键、保留 entries 顺序并以换行结尾。客户端按 ZIP 中的原始文件字节计算 `outlineHash`。
+- `manifest.json` 不参与 hash。manifest 的 `files` 列出其他全部文件及 SHA-256 和字节数。
 - 路径使用包内相对路径与 `/` 分隔符，不使用平台路径分隔符。
 - `document.json` 必须是规范化序列化结果：字段顺序稳定、无多余空白、`sections` 顺序与数组顺序一致。
 - 不使用 zip 文件本身的字节摘要作为 hash：压缩实现与时间戳会让同一内容产生不同字节。
@@ -375,6 +384,7 @@ sequenceDiagram
 ├── manifest.json
 ├── document.json        # KnowledgeDocument 全文（sections）
 ├── markdown.md          # 派生 Markdown，用于复制与分享
+├── outline.json         # 服务端维护的阅读目录
 └── assets/
     └── <assetId>        # 与 section.assets[].path 中的 assets/<assetId> 一一对应
 ```
@@ -389,7 +399,7 @@ sequenceDiagram
 
 | 字段            | 类型   | 说明                                                     |
 | --------------- | ------ | -------------------------------------------------------- |
-| `schemaVersion` | int    | 契约版本，v1 为 `1`                                      |
+| `schemaVersion` | int    | 契约版本，当前为 `2`                                     |
 | `itemId`        | string | item 标识                                                |
 | `docId`         | string | 文档标识                                                 |
 | `contentHash`   | string | 第 6.1 节定义的指纹                                      |
@@ -414,7 +424,7 @@ If-None-Match: "<snapshotEtag>"
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "serverTime": "2026-09-12T10:00:00.000Z",
   "items": [
     {
@@ -441,7 +451,7 @@ If-None-Match: "<snapshotEtag>"
 - 应用启动先读取并展示本地快照，再后台执行一次目录请求。已显示的目录在同步期间保持可用；右上角刷新按钮显示请求进度。同步失败时保留缓存并显示感叹号图标与“离线”，后续由用户点击刷新按钮重试，不自动重试。
 - `catalog-cache.json` 原子保存快照、ETag、最近验证时间和服务基址。冷启动时可使用缓存的 ETag；切换服务基址后不向新服务发送旧 ETag。
 - 该端点只返回元数据，不夹带正文。
-- `packageBytes` 是包内文件未压缩字节总和（`document.json` 加 `markdown.md` 加 `assets/**`），不是 zip 压缩后的体积。服务端在写入 item 时就算好并落库，快照查询不再重新打包；历史数据在首次查询时惰性补齐。
+- `packageBytes` 是包内文件未压缩字节总和（`document.json`、`markdown.md`、`outline.json` 和 `assets/**`），不是 zip 压缩后的体积。
 - 客户端以 `itemId` 与 `contentHash` 做本地差异：快照中有而本地没有表示新增；`contentHash` 不同表示内容已变、需要重新下载离线包；本地有而快照中没有表示已删除，客户端清理对应的离线包。
 - 对账只在**新鲜快照**（HTTP 200）上执行：网络失败回退到本地缓存时必须跳过清理，避免一次网络抖动删掉仍然存在的内容。清理会同时删除该条目的离线包与阅读进度，并在界面上提示清理条数。
 
@@ -536,7 +546,7 @@ flowchart TD
 
 服务端重解析（`/api/items/:itemId/reparse`）或来源更新后，`contentHash` 变化。客户端同步时比对 `catalog-cache.json` 与 `library.json` 中的 hash，得到待下载集合，再按第 7.2 节流程替换。
 
-替换后需要处理进度定位：若 `progress.json` 记录的 `sectionId` 在新文档中不存在，按"章节标题匹配 → 回退到文档开头"的顺序降级，并把结果写回进度文件。
+替换后需要处理进度定位：若服务端进度的 `sectionId` 在新文档中不存在，回退到文档开头；本机偏移只应用于匹配的 section。
 
 ## 8 网络层
 
@@ -594,7 +604,7 @@ flowchart TD
 阅读器（`/reader/:itemId`）：
 
 - 正文：按 section 顺序渲染，实现见 `rendering-layer.md`。
-- 目录：抽屉或侧栏，由 sections 中的 heading 构建层级树，点击跳转。
+- 目录：抽屉或侧栏，按 package 中 `outline.json` 的标题、层级与 target 展示并跳转。
 - 顶栏：返回、标题、目录按钮、字号与主题快捷入口。
 - 未下载时显示"仅在线"提示与下载按钮。
 
@@ -606,16 +616,25 @@ flowchart TD
 
 ## 10 阅读进度
 
-进度记录到 section 粒度，避免窗口尺寸变化导致的像素偏移问题。
+进度以 section 为跨设备同步粒度；本机额外保存 section 内偏移记录。
 
 | 字段        | 说明                                            |
 | ----------- | ----------------------------------------------- |
 | `itemId`    | 条目标识                                        |
 | `sectionId` | 当前可视区域顶部的 section（优先 `section_id`）  |
 | `offset`    | 该 section 内的相对偏移比例（0–1）               |
-| `updatedAt` | 更新时间                                        |
+| `updatedAt` | 本机记录时间                                    |
+| `serverRevision` | 最近确认的服务端 revision                  |
+| `serverUpdatedAt` | 最近确认的服务端更新时间                  |
+| `syncPending` | 本机是否有尚未确认的进度变更                  |
 
-进度不依赖服务端存储，换设备不继承（属于第 1.2 节的非目标）。恢复流程：读取进度 → 在章节索引中定位 `sectionId` → 跳转并应用 `offset`；找不到时按第 7.3 节降级。
+服务端为每个 item 保存一个共享快照：`schemaVersion`、`sectionId`、服务端 `updatedAt` 与单调递增 `revision`。打开 Reader 时先读取并显示本地文档、outline 与本机进度；服务端快照在后台读取和对账，网络请求不会阻塞正文显示。若后台结果采用服务端位置，且用户尚未移动阅读位置，客户端更新本机快照并跳转到对应 section。用户已开始移动时保留当前会话位置，避免后台结果突然打断阅读。滚动位置变化后先原子写入本机，再用 `expected_revision` 条件 PUT 同步。离线时保留 `syncPending`，后续打开文档时重试。
+
+读取接口 `GET /api/items/:itemId/reading-progress` 返回 `{ itemId, progress }`，其中未记录过进度时 `progress` 为 `null`。更新接口 `PUT /api/items/:itemId/reading-progress` 请求体为 `{ "section_id": "section-3", "expected_revision": 4 }`；清除位置时 `section_id` 为 `null`。成功响应包含新快照；revision 不匹配时返回 `409` 和 `currentProgress`。
+
+若本机存在待同步进度且服务端 revision 已变化，客户端提示用户采用本机位置或服务端位置。采用本机位置时，以冲突响应中的 revision 重试；采用服务端位置时，更新本机快照并跳转到对应 section。服务端快照只含 section ID，不含设备相关的像素偏移。
+
+恢复流程：先读取本机进度，在章节索引中定位 `sectionId`；后台对账若采用更新的服务端位置，且用户尚未移动，则再跳转到服务端 `sectionId`。找不到时按第 7.3 节降级。
 
 ## 11 错误与边界
 
@@ -623,13 +642,14 @@ flowchart TD
 | --------------------------- | ------------------------------- | ---------------------------------------------------------- |
 | 未配置服务器                | 有缓存时显示本地目录并标记离线；无缓存时显示配置引导 | 用户配置服务器后手动同步目录                         |
 | token 失效（401）            | 所有请求失败                    | 标记配置失效并提示重新填写 token，不清空已下载内容            |
+| 阅读进度冲突（409）          | 服务端 revision 与本机基线不同  | 展示本机与服务端位置，用户选择后按最新 revision 继续同步      |
 | 网络不可用                  | 目录刷新失败                    | 展示本地目录与已下载内容，顶部提示离线状态                    |
 | 磁盘空间不足                | 下载前预检失败                  | 提示所需空间并提供清理入口，不进入下载流程                    |
 | 包校验失败                  | sha256 与 manifest 不一致       | 删除临时文件并重试一次；仍失败则标记该 item 下载失败并记录原因 |
 | zip 含非法路径              | 解压前校验失败                  | 中止解压、删除临时目录，上报契约错误并保留旧版本              |
 | 下载中被杀进程              | 启动发现残留临时文件            | 启动清理 `tmp/`；`library.json` 指针未变，内容仍可读          |
 | 解压成功但指针写入失败      | `library.json` 与目录不一致     | 启动时用目录扫描与 `library.json` 对账修复                    |
-| 服务端重解析导致 section 消失 | 进度 `sectionId` 不存在         | 按标题匹配降级，最终回退到文档开头                            |
+| 服务端重解析导致 section 消失 | 进度 `sectionId` 不存在         | 回退到文档开头                                                |
 | 服务端返回未知 schemaVersion | 目录快照或包结构不认识          | 拒绝解析并提示服务端版本过新，需升级客户端                     |
 | 图片资源缺失                | 图片加载失败                    | 展示占位与 alt 文本，不阻塞正文渲染                           |
 
@@ -691,7 +711,7 @@ flowchart TD
 
 | 编号 | 问题                                                | 影响范围                  | 当前倾向                                    |
 | ---- | --------------------------------------------------- | ------------------------- | ------------------------------------------- |
-| Q1   | 数学内容的产出与渲染（行内与块级）                     | 服务端解析器、渲染层、契约 | 服务端修复：优先读取 `data-latex`，块级数学产出为独立 section；完整缺陷清单见 `rendering-layer.md` 第 4.6 节 |
+| Q1   | defuddle 中 `data-latex` 与独立 MathML 的提取         | 服务端解析器              | Reader 已支持 TeX 排版；服务器仍需补齐丢失 TeX 的输入路径 |
 | Q2   | v1 是否需要离线全文检索                              | 是否引入 SQLite           | 不做，等检索需求明确后按第 5.4 节触发条件升级  |
 | Q3   | 是否保留原始 zip 包                                  | 磁盘占用                  | 默认不保留，只保留解压后的内容目录            |
 

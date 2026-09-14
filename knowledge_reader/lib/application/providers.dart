@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -114,19 +115,18 @@ class CatalogState {
     bool? isSyncing,
     String? syncError,
     bool clearSyncError = false,
-  }) =>
-      CatalogState(
-        snapshot: snapshot ?? this.snapshot,
-        hasSnapshot: hasSnapshot ?? this.hasSnapshot,
-        etag: clearEtag ? null : etag ?? this.etag,
-        serverBaseUrl: clearServerBaseUrl ? null : serverBaseUrl ?? this.serverBaseUrl,
-        lastValidatedAt: lastValidatedAt ?? this.lastValidatedAt,
-        fromNetwork: fromNetwork ?? this.fromNetwork,
-        prunedCount: prunedCount ?? this.prunedCount,
-        isOffline: isOffline ?? this.isOffline,
-        isSyncing: isSyncing ?? this.isSyncing,
-        syncError: clearSyncError ? null : syncError ?? this.syncError,
-      );
+  }) => CatalogState(
+    snapshot: snapshot ?? this.snapshot,
+    hasSnapshot: hasSnapshot ?? this.hasSnapshot,
+    etag: clearEtag ? null : etag ?? this.etag,
+    serverBaseUrl: clearServerBaseUrl ? null : serverBaseUrl ?? this.serverBaseUrl,
+    lastValidatedAt: lastValidatedAt ?? this.lastValidatedAt,
+    fromNetwork: fromNetwork ?? this.fromNetwork,
+    prunedCount: prunedCount ?? this.prunedCount,
+    isOffline: isOffline ?? this.isOffline,
+    isSyncing: isSyncing ?? this.isSyncing,
+    syncError: clearSyncError ? null : syncError ?? this.syncError,
+  );
 }
 
 class CatalogNotifier extends AsyncNotifier<CatalogState> {
@@ -137,11 +137,8 @@ class CatalogNotifier extends AsyncNotifier<CatalogState> {
     final store = await ref.watch(libraryStoreProvider.future);
     final cached = await store.readCatalogCache();
     return CatalogState(
-      snapshot: cached?.snapshot ?? CatalogSnapshot(
-        schemaVersion: 1,
-        serverTime: DateTime.now().toUtc(),
-        items: const [],
-      ),
+      snapshot:
+          cached?.snapshot ?? CatalogSnapshot(schemaVersion: 2, serverTime: DateTime.now().toUtc(), items: const []),
       hasSnapshot: cached != null,
       etag: cached?.etag,
       serverBaseUrl: cached?.serverBaseUrl,
@@ -183,51 +180,59 @@ class CatalogNotifier extends AsyncNotifier<CatalogState> {
           throw ServerException('服务器返回了无缓存可用的 304');
         }
         final etag = result.etag ?? requestEtag;
-        await store.writeCatalogCache(CatalogCache(
-          snapshot: current.snapshot,
-          etag: etag,
-          lastValidatedAt: now,
-          serverBaseUrl: client.config.normalizedBaseUrl,
-        ));
-        state = AsyncData((state.value ?? current).copyWith(
-          etag: etag,
-          clearEtag: etag == null,
-          serverBaseUrl: client.config.normalizedBaseUrl,
-          lastValidatedAt: now,
-          fromNetwork: false,
-          prunedCount: 0,
-          isOffline: false,
-          isSyncing: false,
-          clearSyncError: true,
-        ));
+        await store.writeCatalogCache(
+          CatalogCache(
+            snapshot: current.snapshot,
+            etag: etag,
+            lastValidatedAt: now,
+            serverBaseUrl: client.config.normalizedBaseUrl,
+          ),
+        );
+        state = AsyncData(
+          (state.value ?? current).copyWith(
+            etag: etag,
+            clearEtag: etag == null,
+            serverBaseUrl: client.config.normalizedBaseUrl,
+            lastValidatedAt: now,
+            fromNetwork: false,
+            prunedCount: 0,
+            isOffline: false,
+            isSyncing: false,
+            clearSyncError: true,
+          ),
+        );
         return;
       }
 
       final snapshot = result.snapshot;
       if (snapshot == null) throw ServerException('服务器未返回目录');
-      await store.writeCatalogCache(CatalogCache(
-        snapshot: snapshot,
-        etag: result.etag,
-        lastValidatedAt: now,
-        serverBaseUrl: client.config.normalizedBaseUrl,
-      ));
+      await store.writeCatalogCache(
+        CatalogCache(
+          snapshot: snapshot,
+          etag: result.etag,
+          lastValidatedAt: now,
+          serverBaseUrl: client.config.normalizedBaseUrl,
+        ),
+      );
 
       // Reconcile local packages only after receiving a fresh full snapshot.
       final keep = snapshot.items.map((item) => item.itemId).toSet();
       final pruned = (await store.pruneMissing(keep)).length;
-      state = AsyncData((state.value ?? current).copyWith(
-        snapshot: snapshot,
-        hasSnapshot: true,
-        etag: result.etag,
-        clearEtag: result.etag == null,
-        serverBaseUrl: client.config.normalizedBaseUrl,
-        lastValidatedAt: now,
-        fromNetwork: true,
-        prunedCount: pruned,
-        isOffline: false,
-        isSyncing: false,
-        clearSyncError: true,
-      ));
+      state = AsyncData(
+        (state.value ?? current).copyWith(
+          snapshot: snapshot,
+          hasSnapshot: true,
+          etag: result.etag,
+          clearEtag: result.etag == null,
+          serverBaseUrl: client.config.normalizedBaseUrl,
+          lastValidatedAt: now,
+          fromNetwork: true,
+          prunedCount: pruned,
+          isOffline: false,
+          isSyncing: false,
+          clearSyncError: true,
+        ),
+      );
     } on ServerException catch (error) {
       _markOffline(current, error.message);
     } catch (error) {
@@ -236,13 +241,15 @@ class CatalogNotifier extends AsyncNotifier<CatalogState> {
   }
 
   void _markOffline(CatalogState fallback, String message) {
-    state = AsyncData((state.value ?? fallback).copyWith(
-      isOffline: true,
-      isSyncing: false,
-      syncError: message,
-      fromNetwork: false,
-      prunedCount: 0,
-    ));
+    state = AsyncData(
+      (state.value ?? fallback).copyWith(
+        isOffline: true,
+        isSyncing: false,
+        syncError: message,
+        fromNetwork: false,
+        prunedCount: 0,
+      ),
+    );
   }
 }
 
@@ -260,21 +267,16 @@ class LibraryIndexNotifier extends AsyncNotifier<Map<String, LocalItemState>> {
     state = const AsyncLoading();
     state = await AsyncValue.guard(build);
   }
-
 }
 
-final libraryIndexProvider =
-    AsyncNotifierProvider<LibraryIndexNotifier, Map<String, LocalItemState>>(LibraryIndexNotifier.new);
+final libraryIndexProvider = AsyncNotifierProvider<LibraryIndexNotifier, Map<String, LocalItemState>>(
+  LibraryIndexNotifier.new,
+);
 
 enum DownloadPhase { idle, downloading, installing, done, failed, cancelled }
 
 class DownloadState {
-  const DownloadState({
-    this.phase = DownloadPhase.idle,
-    this.received = 0,
-    this.total = 0,
-    this.message,
-  });
+  const DownloadState({this.phase = DownloadPhase.idle, this.received = 0, this.total = 0, this.message});
 
   final DownloadPhase phase;
   final int received;
@@ -308,6 +310,7 @@ class DownloadNotifier extends Notifier<Map<String, DownloadState>> {
       return;
     }
     final store = await ref.read(libraryStoreProvider.future);
+    final localPackage = (ref.read(libraryIndexProvider).value ?? const {})[item.itemId];
     final token = CancelToken();
     _tokens[item.itemId] = token;
     _update(item.itemId, const DownloadState(phase: DownloadPhase.downloading));
@@ -315,13 +318,11 @@ class DownloadNotifier extends Notifier<Map<String, DownloadState>> {
       final result = await client.downloadPackage(
         itemId: item.itemId,
         target: store.tempArchive(item.itemId),
+        etag: localPackage?.contentHash == item.contentHash ? item.contentHash : null,
         cancelToken: token,
         onProgress: (received, total) {
           if (token.isCancelled) return;
-          _update(
-            item.itemId,
-            DownloadState(phase: DownloadPhase.downloading, received: received, total: total),
-          );
+          _update(item.itemId, DownloadState(phase: DownloadPhase.downloading, received: received, total: total));
         },
       );
       if (result.notModified) {
@@ -361,36 +362,79 @@ class ProgressNotifier extends AsyncNotifier<Map<String, ReadingProgress>> {
   }
 }
 
-final progressProvider =
-    AsyncNotifierProvider<ProgressNotifier, Map<String, ReadingProgress>>(ProgressNotifier.new);
+final progressProvider = AsyncNotifierProvider<ProgressNotifier, Map<String, ReadingProgress>>(ProgressNotifier.new);
 
 /// Reader state for the currently opened item.
 class ReaderState {
   const ReaderState({
     required this.item,
     this.document,
+    this.outline,
     this.progress,
+    this.progressConflict,
     this.offline = false,
     this.warning,
   });
 
   final CatalogItem item;
   final KnowledgeDocument? document;
+  final DocumentOutline? outline;
   final ReadingProgress? progress;
+  final ReaderProgressConflict? progressConflict;
   final bool offline;
   final String? warning;
+
+  ReaderState copyWith({
+    DocumentOutline? outline,
+    ReadingProgress? progress,
+    bool clearProgress = false,
+    ReaderProgressConflict? progressConflict,
+    bool clearProgressConflict = false,
+  }) => ReaderState(
+    item: item,
+    document: document,
+    outline: outline ?? this.outline,
+    progress: clearProgress ? null : progress ?? this.progress,
+    progressConflict: clearProgressConflict ? null : progressConflict ?? this.progressConflict,
+    offline: offline,
+    warning: warning,
+  );
+}
+
+class ReaderProgressConflict {
+  const ReaderProgressConflict({required this.localProgress, required this.remoteProgress});
+
+  final ReadingProgress localProgress;
+  final ReadingProgressSnapshot? remoteProgress;
+}
+
+class _ProgressSyncOutcome {
+  const _ProgressSyncOutcome({this.progress, this.conflict});
+
+  final ReadingProgress? progress;
+  final ReaderProgressConflict? conflict;
 }
 
 class ReaderNotifier extends AsyncNotifier<ReaderState?> {
+  Future<void> _progressWriteQueue = Future<void>.value();
+  bool _readerPositionInteracted = false;
+
   @override
   Future<ReaderState?> build() async => null;
 
   Future<void> open(CatalogItem item) async {
+    _readerPositionInteracted = false;
     state = const AsyncLoading();
-    state = await AsyncValue.guard(() => _load(item));
+    state = await AsyncValue.guard(() => _loadLocal(item));
+    final opened = state.value;
+    if (opened?.document != null) _syncProgressInBackground(opened!);
   }
 
-  Future<ReaderState> _load(CatalogItem item) async {
+  void noteReaderPositionInteraction() {
+    _readerPositionInteracted = true;
+  }
+
+  Future<ReaderState> _loadLocal(CatalogItem item) async {
     final store = await ref.read(libraryStoreProvider.future);
     final library = await store.readLibrary();
     final local = library[item.itemId];
@@ -398,11 +442,18 @@ class ReaderNotifier extends AsyncNotifier<ReaderState?> {
     if (local != null) {
       final file = store.documentFile(item.itemId, local.contentHash);
       if (await file.exists()) {
-        final document = KnowledgeDocument.fromJson(
-          jsonDecode(await file.readAsString()) as Map<String, dynamic>,
-        );
+        final document = KnowledgeDocument.fromJson(jsonDecode(await file.readAsString()) as Map<String, dynamic>);
+        final outlineFile = store.outlineFile(item.itemId, local.contentHash);
+        if (!await outlineFile.exists()) {
+          return ReaderState(item: item, warning: '离线包缺少 outline.json，请重新下载');
+        }
+        final outline = DocumentOutline.fromJson(jsonDecode(await outlineFile.readAsString()) as Map<String, dynamic>);
+        if (outline.docId != document.docId || outline.docId != local.docId) {
+          return ReaderState(item: item, warning: '离线目录与文档版本不匹配，请重新下载');
+        }
+
         final progress = (await store.readProgress())[item.itemId];
-        return ReaderState(item: item, document: document, progress: progress, offline: true);
+        return ReaderState(item: item, document: document, outline: outline, progress: progress, offline: true);
       }
     }
 
@@ -413,24 +464,292 @@ class ReaderNotifier extends AsyncNotifier<ReaderState?> {
     return ReaderState(item: item, warning: '文档未下载，请先在库中下载离线包');
   }
 
-  Future<void> saveProgress(
+  void _syncProgressInBackground(ReaderState opened) {
+    final client = ref.read(serverClientProvider);
+    final document = opened.document;
+    if (client == null || document == null) return;
+    unawaited(_fetchAndReconcileProgress(opened, document, client));
+  }
+
+  Future<void> _fetchAndReconcileProgress(ReaderState opened, KnowledgeDocument document, ServerClient client) async {
+    try {
+      final remote = await client.fetchReadingProgress(opened.item.itemId);
+      _progressWriteQueue = _progressWriteQueue.then((_) async {
+        try {
+          if (_readerPositionInteracted || !_isCurrentReader(state.value, opened)) return;
+
+          final store = await ref.read(libraryStoreProvider.future);
+          final local = (await store.readProgress())[opened.item.itemId];
+          final outcome = await _reconcileProgress(store, client, opened.item, document, local, remote);
+          if (_readerPositionInteracted) return;
+
+          final syncedProgress = outcome.progress;
+          if (syncedProgress == null && local != null) {
+            await store.removeProgress(opened.item.itemId);
+            await ref.read(progressProvider.notifier).refresh();
+          } else if (syncedProgress != null && !identical(syncedProgress, local)) {
+            await store.writeProgress(syncedProgress);
+            await ref.read(progressProvider.notifier).refresh();
+          }
+
+          final current = state.value;
+          if (!_isCurrentReader(current, opened)) return;
+          state = AsyncData(
+            current!.copyWith(
+              progress: syncedProgress,
+              clearProgress: syncedProgress == null,
+              progressConflict: outcome.conflict,
+              clearProgressConflict: outcome.conflict == null,
+            ),
+          );
+        } catch (_) {
+          // Background progress sync must not block or replace the local document.
+        }
+      });
+      await _progressWriteQueue;
+    } on ServerException {
+      // The local package remains readable when progress sync is unavailable.
+    } catch (_) {
+      // Ignore malformed or unavailable remote progress; keep the local state.
+    }
+  }
+
+  bool _isCurrentReader(ReaderState? current, ReaderState opened) =>
+      current?.item.itemId == opened.item.itemId && current?.document?.docId == opened.document?.docId;
+
+  Future<ReaderProgressConflict?> saveProgress(
+    String sectionId,
+    double offset, {
+    int? sectionIndex,
+    int? sectionCount,
+  }) {
+    final completer = Completer<ReaderProgressConflict?>();
+    _progressWriteQueue = _progressWriteQueue.then((_) async {
+      try {
+        completer.complete(
+          await _saveProgress(sectionId, offset, sectionIndex: sectionIndex, sectionCount: sectionCount),
+        );
+      } catch (error, stackTrace) {
+        completer.completeError(error, stackTrace);
+      }
+    });
+    return completer.future;
+  }
+
+  Future<ReaderProgressConflict?> _saveProgress(
     String sectionId,
     double offset, {
     int? sectionIndex,
     int? sectionCount,
   }) async {
     final current = state.value;
-    if (current == null) return;
+    final document = current?.document;
+    if (current == null || document == null) return null;
     final store = await ref.read(libraryStoreProvider.future);
-    await store.writeProgress(ReadingProgress(
+    final previous = (await store.readProgress())[current.item.itemId];
+    final now = DateTime.now().toUtc();
+    final sectionChanged = previous?.sectionId != sectionId;
+    final progress = ReadingProgress(
       itemId: current.item.itemId,
       sectionId: sectionId,
       offset: offset,
-      updatedAt: DateTime.now().toUtc(),
+      updatedAt: now,
       sectionIndex: sectionIndex,
       sectionCount: sectionCount,
-    ));
+      serverRevision: previous?.serverRevision ?? 0,
+      serverUpdatedAt: previous?.serverUpdatedAt,
+      syncPending: sectionChanged || (previous?.syncPending ?? false),
+    );
+    await store.writeProgress(progress);
+    _publishProgress(progress);
     await ref.read(progressProvider.notifier).refresh();
+    if (!progress.syncPending) return null;
+
+    final client = ref.read(serverClientProvider);
+    if (client == null) return null;
+    return _putProgress(client, progress, expectedRevision: progress.serverRevision);
+  }
+
+  Future<_ProgressSyncOutcome> _reconcileProgress(
+    LibraryStore store,
+    ServerClient client,
+    CatalogItem item,
+    KnowledgeDocument document,
+    ReadingProgress? local,
+    ReadingProgressSnapshot? remote,
+  ) async {
+    if (local == null) {
+      return _ProgressSyncOutcome(progress: _progressFromSnapshot(item.itemId, document, remote));
+    }
+
+    final remoteRevision = remote?.revision ?? 0;
+    if (local.syncPending) {
+      if (remoteRevision != local.serverRevision) {
+        if (remote?.sectionId == local.sectionId) {
+          return _ProgressSyncOutcome(progress: _acknowledge(local, remote));
+        }
+        return _ProgressSyncOutcome(
+          progress: local,
+          conflict: ReaderProgressConflict(localProgress: local, remoteProgress: remote),
+        );
+      }
+      final conflict = await _putProgress(client, local, expectedRevision: local.serverRevision);
+      if (conflict != null && conflict.remoteProgress?.sectionId == local.sectionId) {
+        return _ProgressSyncOutcome(progress: _acknowledge(local, conflict.remoteProgress));
+      }
+      final saved = (await store.readProgress())[item.itemId];
+      return _ProgressSyncOutcome(progress: saved ?? local, conflict: conflict);
+    }
+
+    if (remote != null && remote.revision > local.serverRevision) {
+      return _ProgressSyncOutcome(progress: _progressFromSnapshot(item.itemId, document, remote));
+    }
+    if (remoteRevision < local.serverRevision) {
+      final pending = _withServerState(local, remote, syncPending: true);
+      await store.writeProgress(pending);
+      final conflict = await _putProgress(client, pending, expectedRevision: remoteRevision);
+      if (conflict != null && conflict.remoteProgress?.sectionId == pending.sectionId) {
+        final acknowledged = _acknowledge(pending, conflict.remoteProgress);
+        await store.writeProgress(acknowledged);
+        return _ProgressSyncOutcome(progress: acknowledged);
+      }
+      final saved = (await store.readProgress())[item.itemId];
+      return _ProgressSyncOutcome(progress: saved ?? pending, conflict: conflict);
+    }
+    if (remote?.sectionId != local.sectionId) {
+      return _ProgressSyncOutcome(progress: _progressFromSnapshot(item.itemId, document, remote));
+    }
+    return _ProgressSyncOutcome(progress: local);
+  }
+
+  Future<ReaderProgressConflict?> _putProgress(
+    ServerClient client,
+    ReadingProgress local, {
+    required int expectedRevision,
+  }) async {
+    try {
+      final remote = await client.updateReadingProgress(
+        itemId: local.itemId,
+        sectionId: local.sectionId,
+        expectedRevision: expectedRevision,
+      );
+      final acknowledged = _acknowledge(local, remote);
+      final store = await ref.read(libraryStoreProvider.future);
+      await store.writeProgress(acknowledged);
+      _publishProgress(acknowledged, clearConflict: true);
+      await ref.read(progressProvider.notifier).refresh();
+      return null;
+    } on ReadingProgressConflictException catch (error) {
+      return ReaderProgressConflict(localProgress: local, remoteProgress: error.currentProgress);
+    } on ServerException {
+      // Keep the local pending marker; the next Reader open or scroll retries.
+      return null;
+    }
+  }
+
+  Future<ReaderProgressConflict?> resolveProgressConflict(
+    ReaderProgressConflict conflict, {
+    required bool keepLocal,
+  }) async {
+    final store = await ref.read(libraryStoreProvider.future);
+    if (!keepLocal) {
+      final remote = conflict.remoteProgress;
+      final progress = _progressFromSnapshot(conflict.localProgress.itemId, state.value?.document, remote);
+      if (progress == null) {
+        await store.removeProgress(conflict.localProgress.itemId);
+      } else {
+        await store.writeProgress(progress);
+      }
+      _publishProgress(progress, clearProgress: progress == null, clearConflict: true);
+      await ref.read(progressProvider.notifier).refresh();
+      return null;
+    }
+
+    final client = ref.read(serverClientProvider);
+    if (client == null) throw ServerException('尚未配置服务器');
+    final latest = conflict.localProgress;
+    final expectedRevision = conflict.remoteProgress?.revision ?? 0;
+    try {
+      final remote = await client.updateReadingProgress(
+        itemId: latest.itemId,
+        sectionId: latest.sectionId,
+        expectedRevision: expectedRevision,
+      );
+      final acknowledged = _acknowledge(latest, remote);
+      await store.writeProgress(acknowledged);
+      _publishProgress(acknowledged, clearConflict: true);
+      await ref.read(progressProvider.notifier).refresh();
+      return null;
+    } on ReadingProgressConflictException catch (error) {
+      return ReaderProgressConflict(localProgress: latest, remoteProgress: error.currentProgress);
+    } on ServerException {
+      _publishProgress(latest, clearConflict: true);
+      await ref.read(progressProvider.notifier).refresh();
+      rethrow;
+    }
+  }
+
+  ReadingProgress? _progressFromSnapshot(
+    String itemId,
+    KnowledgeDocument? document,
+    ReadingProgressSnapshot? snapshot,
+  ) {
+    if (snapshot == null) return null;
+    final sectionId = snapshot.sectionId;
+    final sectionIndex = sectionId == null || document == null
+        ? null
+        : document.sections.indexWhere((section) => section.sectionId == sectionId || section.anchorId == sectionId);
+    return ReadingProgress(
+      itemId: itemId,
+      sectionId: sectionId,
+      offset: 0,
+      updatedAt: snapshot.updatedAt ?? DateTime.now().toUtc(),
+      sectionIndex: sectionIndex == null || sectionIndex < 0 ? null : sectionIndex,
+      sectionCount: document?.sections.length,
+      serverRevision: snapshot.revision,
+      serverUpdatedAt: snapshot.updatedAt,
+      syncPending: false,
+    );
+  }
+
+  ReadingProgress _acknowledge(ReadingProgress local, ReadingProgressSnapshot? remote) =>
+      _withServerState(local, remote, syncPending: false);
+
+  ReadingProgress _withServerState(
+    ReadingProgress local,
+    ReadingProgressSnapshot? remote, {
+    required bool syncPending,
+    int? revision,
+  }) => ReadingProgress(
+    itemId: local.itemId,
+    sectionId: local.sectionId,
+    offset: local.offset,
+    updatedAt: local.updatedAt,
+    sectionIndex: local.sectionIndex,
+    sectionCount: local.sectionCount,
+    serverRevision: revision ?? remote?.revision ?? local.serverRevision,
+    serverUpdatedAt: remote?.updatedAt ?? local.serverUpdatedAt,
+    syncPending: syncPending,
+  );
+
+  void _publishProgress(
+    ReadingProgress? progress, {
+    bool clearProgress = false,
+    ReaderProgressConflict? conflict,
+    bool clearConflict = false,
+  }) {
+    final current = state.value;
+    if (current == null) return;
+    final progressItemId = progress?.itemId ?? conflict?.localProgress.itemId;
+    if (progressItemId != null && progressItemId != current.item.itemId) return;
+    state = AsyncData(
+      current.copyWith(
+        progress: progress,
+        clearProgress: clearProgress,
+        progressConflict: conflict,
+        clearProgressConflict: clearConflict,
+      ),
+    );
   }
 }
 
@@ -456,8 +775,7 @@ class PreferencesNotifier extends AsyncNotifier<ReaderPreferences> {
   }
 }
 
-final preferencesProvider =
-    AsyncNotifierProvider<PreferencesNotifier, ReaderPreferences>(PreferencesNotifier.new);
+final preferencesProvider = AsyncNotifierProvider<PreferencesNotifier, ReaderPreferences>(PreferencesNotifier.new);
 
 /// Total bytes used by installed packages.
 Future<int> libraryUsage(LibraryStore store, Map<String, LocalItemState> library) async {

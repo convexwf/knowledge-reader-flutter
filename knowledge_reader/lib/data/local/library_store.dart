@@ -5,16 +5,12 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../../domain/model/catalog.dart';
+import '../../domain/model/document.dart';
 import '../../domain/rule/content_hash.dart';
 import 'package_extractor.dart';
 
 class CatalogCache {
-  const CatalogCache({
-    required this.snapshot,
-    this.etag,
-    this.lastValidatedAt,
-    this.serverBaseUrl,
-  });
+  const CatalogCache({required this.snapshot, this.etag, this.lastValidatedAt, this.serverBaseUrl});
 
   final CatalogSnapshot snapshot;
   final String? etag;
@@ -41,13 +37,13 @@ class LocalItemState {
   final int fileCount;
 
   Map<String, dynamic> toJson() => {
-        'itemId': itemId,
-        'docId': docId,
-        'contentHash': contentHash,
-        'installedAt': installedAt.toIso8601String(),
-        'contentBytes': contentBytes,
-        'fileCount': fileCount,
-      };
+    'itemId': itemId,
+    'docId': docId,
+    'contentHash': contentHash,
+    'installedAt': installedAt.toIso8601String(),
+    'contentBytes': contentBytes,
+    'fileCount': fileCount,
+  };
 
   factory LocalItemState.fromJson(Map<String, dynamic> json) {
     return LocalItemState(
@@ -69,6 +65,9 @@ class ReadingProgress {
     required this.updatedAt,
     this.sectionIndex,
     this.sectionCount,
+    this.serverRevision = 0,
+    this.serverUpdatedAt,
+    this.syncPending = true,
   });
 
   final String itemId;
@@ -77,6 +76,9 @@ class ReadingProgress {
   final DateTime updatedAt;
   final int? sectionIndex;
   final int? sectionCount;
+  final int serverRevision;
+  final DateTime? serverUpdatedAt;
+  final bool syncPending;
 
   /// Rough completion ratio used by the library list.
   double? get fraction {
@@ -87,13 +89,16 @@ class ReadingProgress {
   }
 
   Map<String, dynamic> toJson() => {
-        'itemId': itemId,
-        'sectionId': sectionId,
-        'offset': offset,
-        'updatedAt': updatedAt.toIso8601String(),
-        if (sectionIndex != null) 'sectionIndex': sectionIndex,
-        if (sectionCount != null) 'sectionCount': sectionCount,
-      };
+    'itemId': itemId,
+    'sectionId': sectionId,
+    'offset': offset,
+    'updatedAt': updatedAt.toIso8601String(),
+    if (sectionIndex != null) 'sectionIndex': sectionIndex,
+    if (sectionCount != null) 'sectionCount': sectionCount,
+    'serverRevision': serverRevision,
+    if (serverUpdatedAt != null) 'serverUpdatedAt': serverUpdatedAt!.toIso8601String(),
+    'syncPending': syncPending,
+  };
 
   factory ReadingProgress.fromJson(Map<String, dynamic> json) {
     return ReadingProgress(
@@ -103,6 +108,11 @@ class ReadingProgress {
       updatedAt: DateTime.tryParse('${json['updatedAt'] ?? ''}')?.toUtc() ?? DateTime.now().toUtc(),
       sectionIndex: json['sectionIndex'] as int?,
       sectionCount: json['sectionCount'] as int?,
+      serverRevision: (json['serverRevision'] as int?) ?? 0,
+      serverUpdatedAt: DateTime.tryParse('${json['serverUpdatedAt'] ?? ''}')?.toUtc(),
+      // Progress written before cross-device sync is treated as pending once
+      // so the existing local position can become the server's initial value.
+      syncPending: (json['syncPending'] as bool?) ?? true,
     );
   }
 }
@@ -117,10 +127,7 @@ class LibraryStore {
   final Directory rootDirectory;
   final Directory cacheDirectory;
 
-  static Future<LibraryStore> open({
-    Directory? rootOverride,
-    Directory? cacheOverride,
-  }) async {
+  static Future<LibraryStore> open({Directory? rootOverride, Directory? cacheOverride}) async {
     final root = rootOverride ?? Directory(p.join((await getApplicationSupportDirectory()).path, 'library'));
     final cache = cacheOverride ?? Directory(p.join((await getTemporaryDirectory()).path, 'library'));
     final store = LibraryStore._(root, cache);
@@ -162,9 +169,9 @@ class LibraryStore {
   Future<CatalogCache?> readCatalogCache() async {
     final json = await _readJsonMap(catalogCacheFile);
     final snapshotValue = json?['snapshot'];
-    if (json?['cacheSchemaVersion'] == 1 && snapshotValue is Map) {
+    if (snapshotValue is Map) {
       final snapshot = CatalogSnapshot.fromJson(_stringMap(snapshotValue));
-      if (snapshot.schemaVersion == 1) {
+      if (snapshot.schemaVersion == 2) {
         final rawBaseUrl = json?['serverBaseUrl'];
         return CatalogCache(
           snapshot: snapshot,
@@ -181,35 +188,39 @@ class LibraryStore {
   }
 
   Future<void> writeCatalogCache(CatalogCache cache) => _writeJson(catalogCacheFile, {
-        'cacheSchemaVersion': 1,
-        'snapshot': cache.snapshot.toJson(),
-        if (cache.etag != null) 'etag': cache.etag,
-        if (cache.lastValidatedAt != null) 'lastValidatedAt': cache.lastValidatedAt!.toIso8601String(),
-        if (cache.serverBaseUrl != null) 'serverBaseUrl': cache.serverBaseUrl,
-      });
+    'snapshot': cache.snapshot.toJson(),
+    if (cache.etag != null) 'etag': cache.etag,
+    if (cache.lastValidatedAt != null) 'lastValidatedAt': cache.lastValidatedAt!.toIso8601String(),
+    if (cache.serverBaseUrl != null) 'serverBaseUrl': cache.serverBaseUrl,
+  });
 
   Future<Map<String, LocalItemState>> readLibrary() async {
     final json = await _readJsonMap(libraryFile);
-    return _stringMap(json?['items'])
-        .map((key, value) => MapEntry(key, LocalItemState.fromJson(_stringMap(value))));
+    return _stringMap(json?['items']).map((key, value) => MapEntry(key, LocalItemState.fromJson(_stringMap(value))));
   }
 
-  Future<void> _writeLibrary(Map<String, LocalItemState> items) => _writeJson(libraryFile, {
-        'schemaVersion': 1,
-        'items': items.map((key, value) => MapEntry(key, value.toJson())),
-      });
+  Future<void> _writeLibrary(Map<String, LocalItemState> items) =>
+      _writeJson(libraryFile, {'schemaVersion': 1, 'items': items.map((key, value) => MapEntry(key, value.toJson()))});
 
   Future<Map<String, ReadingProgress>> readProgress() async {
     final json = await _readJsonMap(progressFile);
-    return _stringMap(json?['items'])
-        .map((key, value) => MapEntry(key, ReadingProgress.fromJson(_stringMap(value))));
+    return _stringMap(json?['items']).map((key, value) => MapEntry(key, ReadingProgress.fromJson(_stringMap(value))));
   }
 
   Future<void> writeProgress(ReadingProgress progress) async {
     final all = await readProgress();
     all[progress.itemId] = progress;
     await _writeJson(progressFile, {
-      'schemaVersion': 1,
+      'schemaVersion': 2,
+      'items': all.map((key, value) => MapEntry(key, value.toJson())),
+    });
+  }
+
+  Future<void> removeProgress(String itemId) async {
+    final all = await readProgress();
+    if (all.remove(itemId) == null) return;
+    await _writeJson(progressFile, {
+      'schemaVersion': 2,
       'items': all.map((key, value) => MapEntry(key, value.toJson())),
     });
   }
@@ -232,8 +243,7 @@ class LibraryStore {
     return buffer.toString();
   }
 
-  Directory itemDirectory(String itemId) =>
-      Directory(p.join(itemsDirectory.path, encodePathSegment(itemId)));
+  Directory itemDirectory(String itemId) => Directory(p.join(itemsDirectory.path, encodePathSegment(itemId)));
 
   Directory contentDirectory(String itemId, String contentHash) =>
       Directory(p.join(itemDirectory(itemId).path, contentHash));
@@ -244,12 +254,14 @@ class LibraryStore {
   File markdownFile(String itemId, String contentHash) =>
       File(p.join(contentDirectory(itemId, contentHash).path, 'markdown.md'));
 
+  File outlineFile(String itemId, String contentHash) =>
+      File(p.join(contentDirectory(itemId, contentHash).path, 'outline.json'));
+
   File assetFile(String itemId, String contentHash, String assetId) =>
       File(p.join(contentDirectory(itemId, contentHash).path, 'assets', assetId));
 
   /// Downloads land here before verification.
-  File tempArchive(String itemId) =>
-      File(p.join(tempDirectory.path, '${encodePathSegment(itemId)}.package.zip'));
+  File tempArchive(String itemId) => File(p.join(tempDirectory.path, '${encodePathSegment(itemId)}.package.zip'));
 
   /// Installs a downloaded package atomically and returns the new local state.
   ///
@@ -257,10 +269,7 @@ class LibraryStore {
   /// content hash, move the staging directory into place, then switch the
   /// pointer in `library.json`. A crash before the pointer switch leaves the
   /// previous version intact.
-  Future<LocalItemState> installPackage({
-    required String itemId,
-    required File archiveFile,
-  }) async {
+  Future<LocalItemState> installPackage({required String itemId, required File archiveFile}) async {
     final itemRoot = itemDirectory(itemId);
     final staging = Directory(p.join(itemRoot.path, '.staging-${DateTime.now().microsecondsSinceEpoch}'));
     if (await staging.exists()) {
@@ -270,12 +279,31 @@ class LibraryStore {
     try {
       final extracted = await PackageExtractor.extract(archive: archiveFile, target: staging);
       final manifest = extracted.manifest;
+      if (manifest.schemaVersion != 2) {
+        throw PackageExtractionException('unsupported package schema ${manifest.schemaVersion}');
+      }
       if (manifest.itemId.isNotEmpty && manifest.itemId != itemId) {
         throw PackageExtractionException('manifest itemId ${manifest.itemId} does not match $itemId');
       }
 
+      final declaredPaths = manifest.files.map((entry) => entry.path).toList(growable: false);
+      final actualPaths = extracted.files.where((path) => path != 'manifest.json').toList(growable: false);
+      if (extracted.files.toSet().length != extracted.files.length ||
+          declaredPaths.toSet().length != declaredPaths.length ||
+          actualPaths.toSet().length != actualPaths.length ||
+          declaredPaths.toSet().length != actualPaths.toSet().length ||
+          !declaredPaths.toSet().containsAll(actualPaths)) {
+        throw PackageExtractionException('manifest file list does not match the archive');
+      }
+      if (!declaredPaths.contains('outline.json')) {
+        throw PackageExtractionException('manifest is missing outline.json');
+      }
+
       final files = <PackageFile>[];
       for (final entry in manifest.files) {
+        if (entry.path == 'manifest.json' || !PackageExtractor.isSafeEntryPath(entry.path)) {
+          throw PackageExtractionException('unsafe manifest path: ${entry.path}');
+        }
         final file = File(p.join(staging.path, entry.path.replaceAll('/', Platform.pathSeparator)));
         if (!await file.exists()) {
           throw PackageExtractionException('package is missing ${entry.path}');
@@ -284,7 +312,19 @@ class LibraryStore {
         if (sha256Hex(bytes) != entry.sha256) {
           throw PackageExtractionException('hash mismatch for ${entry.path}');
         }
+        if (bytes.length != entry.size) {
+          throw PackageExtractionException('size mismatch for ${entry.path}');
+        }
         files.add(PackageFile(path: entry.path, bytes: bytes));
+      }
+
+      final outlineFile = File(p.join(staging.path, 'outline.json'));
+      if (!await outlineFile.exists()) {
+        throw PackageExtractionException('package is missing outline.json');
+      }
+      final outline = DocumentOutline.fromJson(jsonDecode(await outlineFile.readAsString()) as Map<String, dynamic>);
+      if (outline.docId != manifest.docId) {
+        throw PackageExtractionException('outline docId does not match package docId');
       }
 
       final computed = packageContentHash(files);
@@ -360,7 +400,7 @@ class LibraryStore {
     }
     if (progressChanged) {
       await _writeJson(progressFile, {
-        'schemaVersion': 1,
+        'schemaVersion': 2,
         'items': progress.map((key, value) => MapEntry(key, value.toJson())),
       });
     }

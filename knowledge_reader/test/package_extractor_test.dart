@@ -33,7 +33,7 @@ void main() {
   test('extracts a well-formed package', () async {
     final archiveFile = await _writeZip(workspace, {
       'manifest.json': jsonEncode({
-        'schemaVersion': 1,
+        'schemaVersion': 2,
         'itemId': 'url:sha256:abc',
         'docId': 'doc-1',
         'contentHash': 'deadbeef',
@@ -41,6 +41,7 @@ void main() {
         'files': const [],
       }),
       'document.json': '{"doc_id":"doc-1","sections":[]}',
+      'outline.json': '{"docId":"doc-1","entries":[],"formatVersion":1}\n',
       'assets/a.png': '',
     });
 
@@ -48,7 +49,7 @@ void main() {
     final result = await PackageExtractor.extract(archive: archiveFile, target: target);
 
     expect(result.manifest.docId, 'doc-1');
-    expect(result.files..sort(), ['assets/a.png', 'document.json', 'manifest.json']);
+    expect(result.files..sort(), ['assets/a.png', 'document.json', 'manifest.json', 'outline.json']);
     expect(await File(p.join(target.path, 'document.json')).exists(), isTrue);
     expect(await File(p.join(target.path, 'assets', 'a.png')).exists(), isTrue);
   });

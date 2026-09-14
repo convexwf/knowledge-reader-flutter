@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_math_fork/flutter_math.dart';
 
 import '../../domain/rule/inline_parser.dart';
 
@@ -64,11 +65,62 @@ class _InlineTextState extends State<InlineText> {
   @override
   Widget build(BuildContext context) {
     _disposeRecognizers();
-    final spans = <InlineSpan>[
-      ..._tokens.expand((token) => _spanFor(token, widget.style)),
-    ];
-    return Text.rich(TextSpan(style: widget.style, children: spans));
+    final blocks = <Widget>[];
+    final inlineTokens = <InlineToken>[];
+
+    void flushInlineTokens() {
+      if (inlineTokens.isEmpty) return;
+      blocks.add(
+        Text.rich(
+          TextSpan(
+            style: widget.style,
+            children: inlineTokens.expand((token) => _spanFor(token, widget.style)).toList(growable: false),
+          ),
+        ),
+      );
+      inlineTokens.clear();
+    }
+
+    for (final token in _tokens) {
+      if (token case DisplayMathToken(:final value)) {
+        flushInlineTokens();
+        blocks.add(_displayMath(value));
+      } else {
+        inlineTokens.add(token);
+      }
+    }
+    flushInlineTokens();
+
+    if (blocks.isEmpty) return const SizedBox.shrink();
+    if (blocks.length == 1) return blocks.single;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: blocks,
+    );
   }
+
+  Widget _displayMath(String expression) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minWidth: constraints.hasBoundedWidth ? constraints.maxWidth : 0,
+              ),
+              child: Center(child: _math(expression, display: true, style: widget.style)),
+            ),
+          ),
+        ),
+      );
+
+  Widget _math(String expression, {required bool display, required TextStyle style}) => Math.tex(
+        expression,
+        mathStyle: display ? MathStyle.display : MathStyle.text,
+        textStyle: style,
+        onErrorFallback: (_) => Text(expression, style: style),
+      );
 
   Iterable<InlineSpan> _spanFor(InlineToken token, TextStyle style) {
     switch (token) {
@@ -88,11 +140,13 @@ class _InlineTextState extends State<InlineText> {
         ];
       case MathToken(:final value):
         return [
-          TextSpan(
-            text: value,
-            style: style.copyWith(fontFamily: 'monospace', fontStyle: FontStyle.italic),
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: _math(value, display: false, style: style),
           ),
         ];
+      case DisplayMathToken(:final value):
+        return [TextSpan(text: value)];
       case StrongToken(:final children):
         return children.expand((child) => _spanFor(child, style.copyWith(fontWeight: FontWeight.w700)));
       case EmphasisToken(:final children):

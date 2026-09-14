@@ -45,7 +45,7 @@ void main() {
         overrides: [
           serverConfigProvider.overrideWith(() => _FakeServerConfig()),
           catalogProvider.overrideWith(() => _FakeCatalog(CatalogState(
-                snapshot: CatalogSnapshot(schemaVersion: 1, serverTime: now, items: items),
+                snapshot: CatalogSnapshot(schemaVersion: 2, serverTime: now, items: items),
               ))),
           libraryIndexProvider.overrideWith(() => _FakeLibrary(library)),
           progressProvider.overrideWith(() => _FakeProgress(progress)),
@@ -137,7 +137,7 @@ void main() {
 
   testWidgets('announces packages removed by a server-side deletion', (tester) async {
     final catalog = _FakeCatalog(CatalogState(
-      snapshot: CatalogSnapshot(schemaVersion: 1, serverTime: now, items: const []),
+      snapshot: CatalogSnapshot(schemaVersion: 2, serverTime: now, items: const []),
     ));
     final container = ProviderContainer(overrides: [
       catalogProvider.overrideWith(() => catalog),
@@ -153,7 +153,7 @@ void main() {
     await tester.pump();
 
     catalog.emit(CatalogState(
-      snapshot: CatalogSnapshot(schemaVersion: 1, serverTime: now, items: const []),
+      snapshot: CatalogSnapshot(schemaVersion: 2, serverTime: now, items: const []),
       fromNetwork: true,
       prunedCount: 2,
     ));

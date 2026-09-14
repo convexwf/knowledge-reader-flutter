@@ -133,6 +133,29 @@ class PackageManifest {
   }
 }
 
+/// Server-owned reading position snapshot shared by all reader devices.
+class ReadingProgressSnapshot {
+  const ReadingProgressSnapshot({
+    required this.schemaVersion,
+    required this.sectionId,
+    required this.updatedAt,
+    required this.revision,
+  });
+
+  final int schemaVersion;
+  final String? sectionId;
+  final DateTime? updatedAt;
+  final int revision;
+
+  factory ReadingProgressSnapshot.fromJson(Map<String, dynamic> json) => ReadingProgressSnapshot(
+        schemaVersion: (json['schemaVersion'] ?? 0) as int,
+        sectionId: json['sectionId'] as String?,
+        updatedAt: DateTime.tryParse('${json['updatedAt'] ?? ''}')?.toUtc(),
+        revision: (json['revision'] ?? 0) as int,
+      );
+}
+
+
 class PackageFileEntry {
   const PackageFileEntry({required this.path, required this.sha256, required this.size});
 

@@ -21,14 +21,18 @@ Future<File> buildTestPackage(
     ],
   }));
   final markdownBytes = utf8.encode('# Test Document\n\n$body\n');
+  final outlineBytes = utf8.encode(
+    '{"docId":"doc-$itemId","entries":[{"level":1,"target":"section-1","title":"Test Document"}],"formatVersion":1}\n',
+  );
   final files = [
     PackageFile(path: 'document.json', bytes: documentBytes),
     PackageFile(path: 'markdown.md', bytes: markdownBytes),
+    PackageFile(path: 'outline.json', bytes: outlineBytes),
   ];
   final contentHash = packageContentHash(files);
 
   final manifestBytes = utf8.encode(jsonEncode({
-    'schemaVersion': 1,
+    'schemaVersion': 2,
     'itemId': itemId,
     'docId': 'doc-$itemId',
     'contentHash': corruptHash ? '0' * 64 : contentHash,

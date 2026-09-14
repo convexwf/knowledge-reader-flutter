@@ -40,6 +40,13 @@ class ServerException implements Exception {
   String toString() => 'ServerException(${statusCode ?? '-'}): $message';
 }
 
+class ReadingProgressConflictException extends ServerException {
+  ReadingProgressConflictException(this.currentProgress)
+      : super('阅读进度已在其他设备更新', statusCode: 409);
+
+  final ReadingProgressSnapshot? currentProgress;
+}
+
 class ServerHealth {
   const ServerHealth({required this.service, required this.version});
 
@@ -100,10 +107,35 @@ class ServerClient {
       return CatalogFetchResult(etag: responseEtag ?? etag);
     }
     final snapshot = CatalogSnapshot.fromJson(_asMap(response.data));
-    if (snapshot.schemaVersion != 1) {
+    if (snapshot.schemaVersion != 2) {
       throw ServerException('unsupported catalog schema ${snapshot.schemaVersion}');
     }
     return CatalogFetchResult(snapshot: snapshot, etag: responseEtag);
+  }
+
+  Future<ReadingProgressSnapshot?> fetchReadingProgress(String itemId) async {
+    final response = await _get('/api/items/${Uri.encodeComponent(itemId)}/reading-progress');
+    final data = _asMap(response.data);
+    return _parseProgress(data['progress']);
+  }
+
+  Future<ReadingProgressSnapshot> updateReadingProgress({
+    required String itemId,
+    required String? sectionId,
+    required int expectedRevision,
+  }) async {
+    try {
+      final response = await _dio.put<dynamic>(
+        '/api/items/${Uri.encodeComponent(itemId)}/reading-progress',
+        data: {'section_id': sectionId, 'expected_revision': expectedRevision},
+      );
+      final data = _asMap(response.data);
+      final progress = _parseProgress(data['progress']);
+      if (progress == null) throw ServerException('服务器未返回阅读进度');
+      return progress;
+    } on DioException catch (error) {
+      throw _toServerException(error);
+    }
   }
 
   /// Downloads an offline package into [target].
@@ -155,6 +187,9 @@ class ServerClient {
   ServerException _toServerException(DioException error) {
     final status = error.response?.statusCode;
     final data = error.response?.data;
+    if (status == 409 && data is Map && data['error'] == 'reading_progress_conflict') {
+      return ReadingProgressConflictException(_parseProgress(data['currentProgress']));
+    }
     if (data is Map && data['message'] is String) {
       return ServerException(data['message'] as String, statusCode: status);
     }
@@ -178,6 +213,15 @@ class ServerClient {
     if (value is Map<String, dynamic>) return value;
     if (value is Map) return value.map((key, item) => MapEntry('$key', item));
     return const {};
+  }
+
+  static ReadingProgressSnapshot? _parseProgress(dynamic value) {
+    if (value == null) return null;
+    final progress = ReadingProgressSnapshot.fromJson(_asMap(value));
+    if (progress.schemaVersion != 1 || progress.revision < 0) {
+      throw ServerException('unsupported reading progress snapshot');
+    }
+    return progress;
   }
 
   static String? _etagOf(Headers? headers) {
