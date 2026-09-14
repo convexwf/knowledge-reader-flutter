@@ -219,8 +219,9 @@ knowledge-reader-flutter/
     │   ├── data/
     │   │   ├── remote/                # ServerClient、端点封装、DTO 与映射
     │   │   └── local/                 # 文件布局、原子写、包校验、解压、索引
-    │   ├── application/               # Controller 与 Provider 定义
+    │   ├── application/               # Provider、标签页状态与用例编排
     │   └── features/
+    │       ├── workspace/             # 标签栏与活动标签工作区
     │       ├── library/               # 库列表
     │       ├── reader/                # 阅读页与渲染层
     │       ├── settings/              # 服务器配置
@@ -285,6 +286,7 @@ knowledge-reader-flutter/
 ├── catalog.json                  # 旧版目录缓存；新格式写入成功前作为回退读取
 ├── library.json                  # 已下载 item 与版本指针（可重建）
 ├── progress.json                 # 阅读进度（丢失可接受）
+├── reader-tabs.json              # 最多 5 个标签页、当前标签、阅读版本与位置
 └── items/
     └── <itemId>/
         ├── <contentHash>/        # 解压后的不可变内容目录
@@ -309,6 +311,7 @@ knowledge-reader-flutter/
 | `catalog-cache.json` | 服务端目录快照、ETag、最近验证时间与服务地址                         | 服务端权威，可随时重建；写入原子化 |
 | `library.json`  | 每个 item 的本地状态：已下载的 contentHash、解压路径、下载时间、占用空间    | 本地权威，可扫描 `items/` 重建      |
 | `progress.json` | sectionId、设备内偏移、服务端 revision、同步状态与更新时间               | 本地进度队列和恢复位置，丢失可从服务端恢复 section |
+| `reader-tabs.json` | 标签页顺序、活动标签、每个 Reader 的 item、固定内容版本与最近位置      | 本机工作区状态，原子写入；损坏时恢复为一个空列表标签 |
 
 目录缓存文件只保存可重建的信息。客户端优先读取 `catalog-cache.json`；`library.json` 扫描目录重建。`progress.json` 保存尚未同步的位置及设备内偏移；从未记录过进度时可从服务端快照恢复 section。
 
@@ -348,7 +351,7 @@ sequenceDiagram
 ### 5.5 容量管理与回收
 
 - 配额：默认不设硬上限，设置页展示总占用并提供"清理全部离线内容"。
-- 回收：`items/<itemId>/` 下非 active 的版本目录在下次启动或同步时移入 `trash/` 并删除。
+- 回收：安装新版本时清理非活动版本；被 Reader 标签引用的 `contentHash` 保留到标签关闭。目录对账和“清理全部离线内容”也会保留正在打开的 item。
 - 临时区：应用启动时清空 `tmp/`；解压中途失败留下的目录同样在启动时清理。
 - 磁盘预检：下载前按目录快照的 `packageBytes`（未压缩内容字节）× 3 检查可用空间（预留解压余量），不足则拒绝下载并提示。
 
@@ -575,10 +578,11 @@ flowchart TD
 | `serverConfigProvider`       | `Notifier`      | 服务器地址与 token，读写安全存储                  |
 | `serverClientProvider`       | `Provider`      | 依据配置构造 `ServerClient`，配置变更时重建        |
 | `catalogProvider`            | `AsyncNotifier` | 本地目录快照与在线同步状态；先读缓存，远程刷新单独触发 |
-| `libraryProvider`            | `AsyncNotifier` | 本地已下载内容与版本指针                           |
-| `downloadControllerProvider` | `Notifier`      | 下载队列、并发控制、单 item 进度                   |
-| `readerControllerProvider`   | `Family`        | 按 itemId 加载文档、构建目录树、维护当前进度        |
-| `settingsProvider`           | `Notifier`      | 字号、行距、主题等阅读偏好（`shared_preferences`） |
+| `libraryIndexProvider`       | `AsyncNotifier` | 本地已下载内容与版本指针                           |
+| `downloadProvider`           | `Notifier`      | 单 item 下载并发控制、共享下载任务与进度           |
+| `readerTabsProvider`         | `AsyncNotifier` | 最多 5 个标签页、活动标签、标签位置与内容版本固定    |
+| `readerProvider`             | `AsyncNotifier` | 加载当前标签的文档、构建目录树、维护当前进度        |
+| `preferencesProvider`        | `AsyncNotifier` | 字号、行距、主题等阅读偏好（`shared_preferences`） |
 
 状态对象一律不可变，禁止在 UI 中直接修改集合；所有写操作走 Controller 方法。
 
@@ -588,31 +592,40 @@ flowchart TD
 
 | 路径               | 页面       | 说明                           |
 | ------------------ | ---------- | ------------------------------ |
-| `/library`         | 库列表     | 默认页                         |
-| `/reader/:itemId`  | 阅读器     | 可选 query 参数 `section=<id>`  |
+| `/library`         | 阅读工作区 | 默认页；包含标签栏与活动标签内容 |
+| `/reader/:itemId`  | 阅读工作区 | 兼容 item 直达；本地已缓存时打开活动标签 |
 | `/settings`        | 设置       | 服务器配置与阅读偏好            |
 | `/settings/server` | 服务器配置 | 独立页面，便于首次启动引导       |
 
 ### 9.3 界面结构
 
-库列表（`/library`）：
+阅读工作区（`/library`）：
+
+- 标签栏上限为 5 个，包含初始列表标签；新建标签进入库列表，关闭标签不自动驱逐其他标签。
+- 标签顺序、活动标签、Reader 内容版本和最近可见 section 位置保存在 `reader-tabs.json`；启动时恢复，损坏或无记录时建立一个空列表标签。
+- 每个标签独立处于库列表或 Reader。Reader 返回列表后保留标签；再次打开相同 item 时恢复该标签的局部位置。
+- 同一个 item 最多出现在一个 Reader 标签中。再次从其他列表标签打开时切换到已有 Reader 标签，避免同一 item 的共享进度互相覆盖。
+- Reader 标签固定打开时的 `contentHash`。下载新版本会切换库索引，但保留被其他 Reader 标签引用的旧版本；关闭标签后旧版本可被后续回收。
+
+库列表标签：
 
 - 顶部：同步按钮；目录同步失败时显示感叹号图标与“离线”，不隐藏缓存列表。
 - 列表项：标题、来源类型标识、更新时间、本机缓存状态（未下载/本机已缓存/需更新）、占用大小。
+- 点击已缓存 item 立即进入该标签的 Reader；点击未缓存或需更新 item 时留在列表显示下载和安装进度，只有安装成功后才进入 Reader，失败保留列表并提供重试。
 - v1 支持按更新时间排序；本地不做过滤，检索走在线 `/api/search`。
 
-阅读器（`/reader/:itemId`）：
+阅读器标签：
 
 - 正文：按 section 顺序渲染，实现见 `rendering-layer.md`。
 - 目录：抽屉或侧栏，按 package 中 `outline.json` 的标题、层级与 target 展示并跳转。
-- 顶栏：返回、标题、目录按钮、字号与主题快捷入口。
-- 未下载时显示"仅在线"提示与下载按钮。
+- 顶栏：返回列表、标题、目录按钮、字号与主题快捷入口；系统返回键也回到同标签的库列表。
+- 标签切换后恢复该 Reader 的最近可见 section 与屏幕对齐位置。
 
 设置（`/settings`）：
 
 - 服务器地址与 token，含"测试连接"。
 - 阅读偏好：字号、行距、主题（浅色/深色/护眼）。
-- 存储：总占用、清理离线内容。
+- 存储：总占用、清理离线内容；存在 Reader 标签时先关闭标签，避免删除正在读取的内容。
 
 ## 10 阅读进度
 
@@ -636,6 +649,8 @@ flowchart TD
 
 恢复流程：先读取本机进度，在章节索引中定位 `sectionId`；后台对账若采用更新的服务端位置，且用户尚未移动，则再跳转到服务端 `sectionId`。找不到时按第 7.3 节降级。
 
+每个 Reader 标签还保存最近可见 section 与其屏幕对齐位置，用于标签切换和进程重启后的本机视图恢复。该标签位置优先于共享进度；标签位置对应的 section 在当前内容版本中不存在时，回退到 `progress.json` 的 section，再按缺失 section 的规则回退到文档开头。
+
 ## 11 错误与边界
 
 | 场景                        | 表现                            | 处理                                                       |
@@ -645,6 +660,8 @@ flowchart TD
 | 阅读进度冲突（409）          | 服务端 revision 与本机基线不同  | 展示本机与服务端位置，用户选择后按最新 revision 继续同步      |
 | 网络不可用                  | 目录刷新失败                    | 展示本地目录与已下载内容，顶部提示离线状态                    |
 | 磁盘空间不足                | 下载前预检失败                  | 提示所需空间并提供清理入口，不进入下载流程                    |
+| 达到标签页上限              | 已有 5 个标签页                 | 提示先关闭一个标签，不自动替换或驱逐                           |
+| 恢复的 Reader 内容缺失      | 固定版本目录不可读              | 显示提示并返回列表下载，不删除已恢复的标签                     |
 | 包校验失败                  | sha256 与 manifest 不一致       | 删除临时文件并重试一次；仍失败则标记该 item 下载失败并记录原因 |
 | zip 含非法路径              | 解压前校验失败                  | 中止解压、删除临时目录，上报契约错误并保留旧版本              |
 | 下载中被杀进程              | 启动发现残留临时文件            | 启动清理 `tmp/`；`library.json` 指针未变，内容仍可读          |

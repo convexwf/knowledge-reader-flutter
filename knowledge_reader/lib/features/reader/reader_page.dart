@@ -8,16 +8,27 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/theme.dart';
 import '../../application/providers.dart';
+import '../../application/reader_tabs.dart';
 import '../../data/local/library_store.dart';
 import '../../data/remote/server_client.dart';
+import '../../domain/model/catalog.dart';
 import '../../domain/model/document.dart';
 import 'inline_text.dart';
 import 'section_widgets.dart';
 
 class ReaderPage extends ConsumerStatefulWidget {
-  const ReaderPage({super.key, required this.itemId});
+  const ReaderPage({
+    super.key,
+    required this.tabId,
+    required this.item,
+    this.contentHash,
+    this.initialLocation,
+  });
 
-  final String itemId;
+  final String tabId;
+  final CatalogItem item;
+  final String? contentHash;
+  final ReaderLocation? initialLocation;
 
   @override
   ConsumerState<ReaderPage> createState() => _ReaderPageState();
@@ -28,12 +39,19 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
   final _positionsListener = ItemPositionsListener.create();
   final _scaffoldKey = GlobalKey<ScaffoldState>();
   Timer? _progressTimer;
+  Timer? _locationTimer;
+  ReaderLocation? _pendingLocation;
+  ReaderState? _currentReaderState;
+  late final ReaderNotifier _readerNotifier;
+  late final ReaderTabsNotifier _readerTabsNotifier;
   bool _hasUserInteractedWithPosition = false;
   bool _isShowingProgressConflict = false;
 
   @override
   void initState() {
     super.initState();
+    _readerNotifier = ref.read(readerProvider.notifier);
+    _readerTabsNotifier = ref.read(readerTabsProvider.notifier);
     WidgetsBinding.instance.addPostFrameCallback((_) => _openItem());
     _positionsListener.itemPositions.addListener(_scheduleProgressSave);
   }
@@ -41,15 +59,25 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
   @override
   void dispose() {
     _progressTimer?.cancel();
+    _locationTimer?.cancel();
+    unawaited(_saveProgress());
+    final pendingLocation = _pendingLocation;
+    if (pendingLocation != null) {
+      _readerTabsNotifier.updateLocation(
+        widget.tabId,
+        widget.item.itemId,
+        pendingLocation,
+      );
+    }
     _positionsListener.itemPositions.removeListener(_scheduleProgressSave);
     super.dispose();
   }
 
   Future<void> _openItem() async {
-    final catalog = ref.read(catalogProvider).value;
-    final item = catalog?.snapshot.items.where((entry) => entry.itemId == widget.itemId).firstOrNull;
-    if (item == null) return;
-    await ref.read(readerProvider.notifier).open(item);
+    if (!mounted) return;
+    await ref
+        .read(readerProvider.notifier)
+        .open(widget.item, contentHash: widget.contentHash);
   }
 
   void _noteReaderPositionInteraction() {
@@ -60,33 +88,57 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
 
   void _scheduleProgressSave() {
     _progressTimer?.cancel();
+    final state = ref.read(readerProvider).value;
+    final document = state?.document;
+    final positions = _positionsListener.itemPositions.value;
+    if (state?.item.itemId == widget.item.itemId &&
+        document != null &&
+        positions.isNotEmpty) {
+      final first = positions.reduce((a, b) => a.index <= b.index ? a : b);
+      final sectionIndex = first.index - 1;
+      final sectionId = sectionIndex < 0
+          ? null
+          : document.sections[sectionIndex].sectionId ??
+                document.sections[sectionIndex].anchorId;
+      _pendingLocation = ReaderLocation(
+        sectionIndex: sectionIndex,
+        sectionId: sectionId,
+        alignment: first.itemLeadingEdge.clamp(0, 1).toDouble(),
+      );
+      _locationTimer ??= Timer(
+        const Duration(milliseconds: 250),
+        _commitPendingLocation,
+      );
+    }
     _progressTimer = Timer(const Duration(seconds: 2), _saveProgress);
   }
 
   Future<void> _saveProgress() async {
-    final state = ref.read(readerProvider).value;
+    final state = _currentReaderState;
     final document = state?.document;
-    if (document == null) return;
+    if (state?.item.itemId != widget.item.itemId || document == null) return;
     final positions = _positionsListener.itemPositions.value;
     if (positions.isEmpty) return;
     final first = positions.reduce((a, b) => a.index <= b.index ? a : b);
     final sectionIndex = first.index - 1;
     if (sectionIndex < 0 || sectionIndex >= document.sections.length) return;
     final section = document.sections[sectionIndex];
-    final sectionId = section.sectionId ?? section.anchorId ?? 'index-$sectionIndex';
+    final sectionId =
+        section.sectionId ?? section.anchorId ?? 'index-$sectionIndex';
     try {
-      final conflict = await ref
-          .read(readerProvider.notifier)
-          .saveProgress(
-            sectionId,
-            first.itemLeadingEdge.clamp(0, 1).toDouble(),
-            sectionIndex: sectionIndex,
-            sectionCount: document.sections.length,
-          );
+      final conflict = await _readerNotifier.saveProgress(
+        widget.item.itemId,
+        state!.sessionId,
+        sectionId,
+        first.itemLeadingEdge.clamp(0, 1).toDouble(),
+        sectionIndex: sectionIndex,
+        sectionCount: document.sections.length,
+      );
       if (conflict != null && mounted) await _showProgressConflict(conflict);
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('阅读进度保存失败')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('阅读进度保存失败')));
       }
     }
   }
@@ -105,8 +157,14 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
             '选择要继续使用的位置。',
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('采用服务器位置')),
-            FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('保留本机位置')),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('采用服务器位置'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('保留本机位置'),
+            ),
           ],
         ),
       );
@@ -121,7 +179,10 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
         _scrollToSection(conflict.remoteProgress?.sectionId);
       }
     } on ServerException catch (error) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
+      }
     } finally {
       _isShowingProgressConflict = false;
     }
@@ -130,10 +191,15 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
   String _positionLabel(String? sectionId) {
     if (sectionId == null) return '文档开头';
     final readerState = ref.read(readerProvider).value;
-    final outlineEntry = readerState?.outline?.entries.where((entry) => entry.target == sectionId).firstOrNull;
+    final outlineEntry = readerState?.outline?.entries
+        .where((entry) => entry.target == sectionId)
+        .firstOrNull;
     if (outlineEntry != null) return '${outlineEntry.title}（$sectionId）';
     final section = readerState?.document?.sections
-        .where((entry) => entry.sectionId == sectionId || entry.anchorId == sectionId)
+        .where(
+          (entry) =>
+              entry.sectionId == sectionId || entry.anchorId == sectionId,
+        )
         .firstOrNull;
     final title = section?.content?.trim();
     if (title == null || title.isEmpty) return sectionId;
@@ -146,12 +212,39 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     if (document == null) return;
     final sectionIndex = sectionId == null
         ? -1
-        : document.sections.indexWhere((section) => section.sectionId == sectionId || section.anchorId == sectionId);
+        : document.sections.indexWhere(
+            (section) =>
+                section.sectionId == sectionId || section.anchorId == sectionId,
+          );
     final listIndex = sectionIndex < 0 ? 0 : sectionIndex + 1;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_itemScrollController.isAttached) return;
-      _itemScrollController.scrollTo(index: listIndex, duration: const Duration(milliseconds: 260));
+      _itemScrollController.scrollTo(
+        index: listIndex,
+        duration: const Duration(milliseconds: 260),
+      );
     });
+  }
+
+  void _returnToLibrary() {
+    _progressTimer?.cancel();
+    _commitPendingLocation();
+    final tabs = _readerTabsNotifier;
+    tabs.showLibrary(widget.tabId);
+    unawaited(tabs.persistNow().catchError((_) {}));
+  }
+
+  void _commitPendingLocation() {
+    _locationTimer?.cancel();
+    _locationTimer = null;
+    final location = _pendingLocation;
+    _pendingLocation = null;
+    if (location == null) return;
+    _readerTabsNotifier.updateLocation(
+      widget.tabId,
+      widget.item.itemId,
+      location,
+    );
   }
 
   @override
@@ -160,17 +253,23 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
       final previousState = previous?.value;
       final nextState = next.value;
       final conflict = nextState?.progressConflict;
-      if (conflict != null && previousState?.progressConflict != conflict) {
+      if (nextState?.item.itemId == widget.item.itemId &&
+          conflict != null &&
+          conflict.localProgress.itemId == widget.item.itemId &&
+          previousState?.progressConflict != conflict) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) unawaited(_showProgressConflict(conflict));
         });
       }
 
       if (previousState?.document != null &&
+          previousState?.item.itemId == widget.item.itemId &&
           previousState?.progressConflict == null &&
+          nextState?.item.itemId == widget.item.itemId &&
           nextState?.document?.docId == previousState?.document?.docId &&
           nextState?.item.itemId == previousState?.item.itemId &&
-          nextState?.progress?.sectionId != previousState?.progress?.sectionId &&
+          nextState?.progress?.sectionId !=
+              previousState?.progress?.sectionId &&
           !_hasUserInteractedWithPosition) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && !_hasUserInteractedWithPosition) {
@@ -179,9 +278,14 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
         });
       }
     });
-    final preferences = ref.watch(preferencesProvider).value ?? const ReaderPreferences();
+    final preferences =
+        ref.watch(preferencesProvider).value ?? const ReaderPreferences();
     final state = ref.watch(readerProvider);
     final readerState = state.value;
+    final currentReaderState = readerState?.item.itemId == widget.item.itemId
+        ? readerState
+        : null;
+    _currentReaderState = currentReaderState;
     final theme = preferences.theme;
     final baseStyle = TextStyle(
       color: theme.foreground,
@@ -189,50 +293,94 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
       height: preferences.lineHeight,
     );
 
-    return Scaffold(
-      key: _scaffoldKey,
-      backgroundColor: theme.background,
-      appBar: AppBar(
-        title: Text(readerState?.item.title ?? '阅读', maxLines: 1, overflow: TextOverflow.ellipsis),
-        actions: [
-          IconButton(tooltip: '字号', icon: const Icon(Icons.format_size), onPressed: () => _showFontSheet(context)),
-          IconButton(tooltip: '主题', icon: const Icon(Icons.contrast), onPressed: () => _cycleTheme(preferences)),
-          if (readerState?.document != null)
-            IconButton(
-              tooltip: '目录',
-              icon: const Icon(Icons.list_alt),
-              onPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
-            ),
-        ],
-      ),
-      endDrawer: readerState?.document == null || readerState?.outline == null
-          ? null
-          : _OutlineDrawer(
-              document: readerState!.document!,
-              outline: readerState.outline!,
-              onSelect: (index) {
-                _noteReaderPositionInteraction();
-                Navigator.of(context).pop();
-                _itemScrollController.scrollTo(index: index, duration: const Duration(milliseconds: 260));
-              },
-            ),
-      body: switch (state) {
-        AsyncLoading() => const Center(child: CircularProgressIndicator()),
-        AsyncError(:final error) => _message('加载失败：$error'),
-        _ when readerState?.document == null => _message(readerState?.warning ?? '没有可显示的内容'),
-        _ => _document(readerState!, baseStyle, preferences),
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _returnToLibrary();
       },
+      child: Scaffold(
+        key: _scaffoldKey,
+        backgroundColor: theme.background,
+        appBar: AppBar(
+          automaticallyImplyLeading: false,
+          leading: IconButton(
+            tooltip: '返回列表',
+            icon: const Icon(Icons.arrow_back),
+            onPressed: _returnToLibrary,
+          ),
+          title: Text(
+            currentReaderState?.item.title ?? widget.item.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          actions: [
+            IconButton(
+              tooltip: '字号',
+              icon: const Icon(Icons.format_size),
+              onPressed: () => _showFontSheet(context),
+            ),
+            IconButton(
+              tooltip: '主题',
+              icon: const Icon(Icons.contrast),
+              onPressed: () => _cycleTheme(preferences),
+            ),
+            if (currentReaderState?.document != null)
+              IconButton(
+                tooltip: '目录',
+                icon: const Icon(Icons.list_alt),
+                onPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
+              ),
+          ],
+        ),
+        endDrawer:
+            currentReaderState?.document == null ||
+                currentReaderState?.outline == null
+            ? null
+            : _OutlineDrawer(
+                document: currentReaderState!.document!,
+                outline: currentReaderState.outline!,
+                onSelect: (index) {
+                  _noteReaderPositionInteraction();
+                  Navigator.of(context).pop();
+                  _itemScrollController.scrollTo(
+                    index: index,
+                    duration: const Duration(milliseconds: 260),
+                  );
+                },
+              ),
+        body: switch (state) {
+          AsyncLoading() => const Center(child: CircularProgressIndicator()),
+          AsyncError(:final error) => _message('加载失败：$error'),
+          _ when currentReaderState == null => const Center(
+            child: CircularProgressIndicator(),
+          ),
+          _ when currentReaderState.document == null => _message(
+            currentReaderState.warning ?? '没有可显示的内容',
+          ),
+          _ => _document(currentReaderState, baseStyle, preferences),
+        },
+      ),
     );
   }
 
-  Widget _document(ReaderState state, TextStyle baseStyle, ReaderPreferences preferences) {
+  Widget _document(
+    ReaderState state,
+    TextStyle baseStyle,
+    ReaderPreferences preferences,
+  ) {
     final document = state.document!;
     final resolver = _assetResolver(state);
-    final restoreIndex = _restoreIndex(document, state.progress);
+    final savedLocation = widget.initialLocation;
+    final restoreIndex = _restoreLocationIndex(
+      document,
+      state.progress,
+      savedLocation,
+    );
 
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
-        if (notification is UserScrollNotification && notification.direction != ScrollDirection.idle) {
+        if (notification is UserScrollNotification &&
+            notification.direction != ScrollDirection.idle) {
           _noteReaderPositionInteraction();
         }
         return false;
@@ -241,6 +389,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
         itemScrollController: _itemScrollController,
         itemPositionsListener: _positionsListener,
         initialScrollIndex: restoreIndex,
+        initialAlignment: savedLocation?.alignment ?? 0,
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 48),
         itemCount: document.sections.length + 1,
         itemBuilder: (context, index) {
@@ -261,39 +410,67 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     final sectionId = progress?.sectionId;
     if (sectionId == null) return 0;
     final index = document.sections.indexWhere(
-      (section) => section.sectionId == sectionId || section.anchorId == sectionId,
+      (section) =>
+          section.sectionId == sectionId || section.anchorId == sectionId,
     );
     return index < 0 ? 0 : index + 1;
   }
 
-  AssetPathResolver _assetResolver(ReaderState state) {
-    final itemId = state.item.itemId;
-    final library = ref.read(libraryIndexProvider).value ?? const {};
-    final local = library[itemId];
-    if (local == null) return (_) => null;
-    return (assetId) {
-      final store = ref.read(libraryStoreProvider).value;
-      if (store == null) return null;
-      final file = store.assetFile(itemId, local.contentHash, assetId);
-      return file.path;
-    };
+  int _restoreLocationIndex(
+    KnowledgeDocument document,
+    ReadingProgress? progress,
+    ReaderLocation? location,
+  ) {
+    if (location == null) return _restoreIndex(document, progress);
+    final sectionId = location.sectionId;
+    if (sectionId != null) {
+      final index = document.sections.indexWhere(
+        (section) =>
+            section.sectionId == sectionId || section.anchorId == sectionId,
+      );
+      if (index >= 0) return index + 1;
+      return _restoreIndex(document, progress);
+    }
+    return (location.sectionIndex + 1)
+        .clamp(0, document.sections.length)
+        .toInt();
   }
 
-  Widget _header(KnowledgeDocument document, TextStyle baseStyle, ReaderState state) {
+  AssetPathResolver _assetResolver(ReaderState state) {
+    final itemId = state.item.itemId;
+    final contentHash =
+        state.contentHash ??
+        (ref.read(libraryIndexProvider).value ?? const {})[itemId]?.contentHash;
+    final store = ref.read(libraryStoreProvider).value;
+    if (contentHash == null || store == null) return (_) => null;
+    return (assetId) => store.assetFile(itemId, contentHash, assetId).path;
+  }
+
+  Widget _header(
+    KnowledgeDocument document,
+    TextStyle baseStyle,
+    ReaderState state,
+  ) {
     final meta = document.meta;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           meta.title,
-          style: baseStyle.copyWith(fontSize: baseStyle.fontSize! * 1.7, fontWeight: FontWeight.w700, height: 1.25),
+          style: baseStyle.copyWith(
+            fontSize: baseStyle.fontSize! * 1.7,
+            fontWeight: FontWeight.w700,
+            height: 1.25,
+          ),
         ),
         if (meta.authors.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Text(
               meta.authors.join('、'),
-              style: baseStyle.copyWith(color: baseStyle.color!.withValues(alpha: 0.7)),
+              style: baseStyle.copyWith(
+                color: baseStyle.color!.withValues(alpha: 0.7),
+              ),
             ),
           ),
         if (meta.sourceUrl != null)
@@ -301,13 +478,19 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
             padding: const EdgeInsets.only(top: 2),
             child: Text(
               meta.sourceUrl!,
-              style: baseStyle.copyWith(fontSize: 12, color: baseStyle.color!.withValues(alpha: 0.6)),
+              style: baseStyle.copyWith(
+                fontSize: 12,
+                color: baseStyle.color!.withValues(alpha: 0.6),
+              ),
             ),
           ),
         if (!state.offline)
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Text('仅在线（未下载离线包）', style: baseStyle.copyWith(fontSize: 12, color: Colors.orange)),
+            child: Text(
+              '仅在线（未下载离线包）',
+              style: baseStyle.copyWith(fontSize: 12, color: Colors.orange),
+            ),
           ),
         const Divider(height: 28),
       ],
@@ -319,11 +502,16 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
       final document = ref.read(readerProvider).value?.document;
       if (document == null) return;
       final target = document.sections.indexWhere(
-        (section) => section.anchorId == href.substring(1) || section.sectionId == href.substring(1),
+        (section) =>
+            section.anchorId == href.substring(1) ||
+            section.sectionId == href.substring(1),
       );
       if (target >= 0) {
         _noteReaderPositionInteraction();
-        _itemScrollController.scrollTo(index: target + 1, duration: const Duration(milliseconds: 260));
+        _itemScrollController.scrollTo(
+          index: target + 1,
+          duration: const Duration(milliseconds: 260),
+        );
       }
       return;
     }
@@ -345,12 +533,16 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
   );
 
   void _cycleTheme(ReaderPreferences preferences) {
-    final next = ReaderTheme.values[(preferences.theme.index + 1) % ReaderTheme.values.length];
-    ref.read(preferencesProvider.notifier).save(preferences.copyWith(theme: next));
+    final next = ReaderTheme
+        .values[(preferences.theme.index + 1) % ReaderTheme.values.length];
+    ref
+        .read(preferencesProvider.notifier)
+        .save(preferences.copyWith(theme: next));
   }
 
   void _showFontSheet(BuildContext context) {
-    final preferences = ref.read(preferencesProvider).value ?? const ReaderPreferences();
+    final preferences =
+        ref.read(preferencesProvider).value ?? const ReaderPreferences();
     showModalBottomSheet<void>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -408,7 +600,11 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
 }
 
 class _OutlineDrawer extends StatelessWidget {
-  const _OutlineDrawer({required this.document, required this.outline, required this.onSelect});
+  const _OutlineDrawer({
+    required this.document,
+    required this.outline,
+    required this.onSelect,
+  });
 
   final KnowledgeDocument document;
   final DocumentOutline outline;
@@ -422,7 +618,9 @@ class _OutlineDrawer extends StatelessWidget {
             ? const Center(child: Text('本文档没有标题'))
             : ListView(
                 padding: const EdgeInsets.symmetric(vertical: 12),
-                children: [for (final entry in outline.entries) _outlineTile(entry)],
+                children: [
+                  for (final entry in outline.entries) _outlineTile(entry),
+                ],
               ),
       ),
     );
@@ -432,13 +630,18 @@ class _OutlineDrawer extends StatelessWidget {
     final sectionIndex = entry.target == 'top'
         ? -1
         : document.sections.indexWhere(
-            (section) => section.sectionId == entry.target || section.anchorId == entry.target,
+            (section) =>
+                section.sectionId == entry.target ||
+                section.anchorId == entry.target,
           );
     final isAvailable = entry.target == 'top' || sectionIndex >= 0;
     final listIndex = sectionIndex < 0 ? 0 : sectionIndex + 1;
     return ListTile(
       dense: true,
-      contentPadding: EdgeInsets.only(left: 16 + (entry.level - 1) * 14.0, right: 12),
+      contentPadding: EdgeInsets.only(
+        left: 16 + (entry.level - 1) * 14.0,
+        right: 12,
+      ),
       title: Text(entry.title, maxLines: 2, overflow: TextOverflow.ellipsis),
       enabled: isAvailable,
       onTap: isAvailable ? () => onSelect(listIndex) : null,

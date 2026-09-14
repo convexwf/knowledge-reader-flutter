@@ -14,14 +14,20 @@ import 'package:knowledge_reader/main.dart';
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  const host = String.fromEnvironment('SERVER_BASE_URL', defaultValue: 'http://127.0.0.1:18765');
+  const host = String.fromEnvironment(
+    'SERVER_BASE_URL',
+    defaultValue: 'http://127.0.0.1:18765',
+  );
   const token = 'dev-token';
-  final pageUrl = 'https://example.com/android-smoke-${DateTime.now().millisecondsSinceEpoch}';
-  final dio = Dio(BaseOptions(
-    baseUrl: host,
-    headers: {'authorization': 'Bearer $token'},
-    validateStatus: (status) => status != null && status < 400,
-  ));
+  final pageUrl =
+      'https://example.com/android-smoke-${DateTime.now().millisecondsSinceEpoch}';
+  final dio = Dio(
+    BaseOptions(
+      baseUrl: host,
+      headers: {'authorization': 'Bearer $token'},
+      validateStatus: (status) => status != null && status < 400,
+    ),
+  );
 
   testWidgets('configures server, syncs and opens a document', (tester) async {
     var serverReady = true;
@@ -31,23 +37,28 @@ void main() {
       serverReady = false;
     }
     if (!serverReady) {
-      markTestSkipped('knowledge-ingest-server is not reachable from the emulator');
+      markTestSkipped(
+        'knowledge-ingest-server is not reachable from the emulator',
+      );
       return;
     }
 
     // Arrange: a small parsed item so the download stays fast on the emulator.
-    final saved = await dio.post<Map<String, dynamic>>('/api/ingest/save', data: {
-      'inputMode': 'browser_html',
-      'snapshot': {
-        'pageUrl': pageUrl,
-        'canonicalUrl': pageUrl,
-        'pageTitle': 'Android Smoke Article',
-        'title': 'Android Smoke Article',
-        'html': _fixtureHtml,
-        'capturedAt': DateTime.now().toUtc().toIso8601String(),
-        'meta': {'author': 'Emulator Writer'},
+    final saved = await dio.post<Map<String, dynamic>>(
+      '/api/ingest/save',
+      data: {
+        'inputMode': 'browser_html',
+        'snapshot': {
+          'pageUrl': pageUrl,
+          'canonicalUrl': pageUrl,
+          'pageTitle': 'Android Smoke Article',
+          'title': 'Android Smoke Article',
+          'html': _fixtureHtml,
+          'capturedAt': DateTime.now().toUtc().toIso8601String(),
+          'meta': {'author': 'Emulator Writer'},
+        },
       },
-    });
+    );
     final fixtureItemId = '${(saved.data?['status'] as Map?)?['itemId']}';
 
     try {
@@ -56,21 +67,26 @@ void main() {
 
       // Configure the server.
       await tester.tap(find.byIcon(Icons.settings_outlined));
-      await waitFor(tester, find.text('服务器'));
+      await waitFor(tester, find.text('服务地址'));
 
       await tester.enterText(find.byType(TextField).at(0), host);
       await tester.enterText(find.byType(TextField).at(1), token);
-      await tester.tap(find.text('保存'));
-      await tester.pump(const Duration(seconds: 1));
-
-      await tester.tap(find.text('测试连接'));
-      await waitFor(tester, find.textContaining('连接成功'), timeout: const Duration(seconds: 30));
+      await tester.tap(find.text('保存并测试连接'));
+      await waitFor(
+        tester,
+        find.textContaining('已连接'),
+        timeout: const Duration(seconds: 30),
+      );
 
       // Back to the library and sync the catalog.
       await tester.pageBack();
       await tester.pump(const Duration(seconds: 1));
       await tester.tap(find.byIcon(Icons.sync));
-      await waitFor(tester, find.text('Android Smoke Article'), timeout: const Duration(seconds: 60));
+      await waitFor(
+        tester,
+        find.text('Android Smoke Article'),
+        timeout: const Duration(seconds: 60),
+      );
 
       // Open the item: the reader downloads the package and renders it.
       await tester.tap(find.text('Android Smoke Article').first);
@@ -84,9 +100,14 @@ void main() {
       expect(find.byIcon(Icons.list_alt), findsOneWidget);
     } finally {
       if (fixtureItemId.isNotEmpty) {
-        await dio.delete<void>('/api/items/${Uri.encodeComponent(fixtureItemId)}?mode=purge');
+        await dio.delete<void>(
+          '/api/items/${Uri.encodeComponent(fixtureItemId)}?mode=purge',
+        );
       } else {
-        await dio.delete<void>('/api/ingest', queryParameters: {'url': pageUrl, 'mode': 'purge'});
+        await dio.delete<void>(
+          '/api/ingest',
+          queryParameters: {'url': pageUrl, 'mode': 'purge'},
+        );
       }
     }
   }, timeout: const Timeout(Duration(minutes: 8)));
@@ -108,13 +129,13 @@ Future<void> waitFor(
 /// The reader renders paragraphs with `Text.rich`, so plain `Text.data` finders
 /// never match body content; this finder inspects rendered spans instead.
 Finder richTextContaining(String needle) => find.byWidgetPredicate((widget) {
-      if (widget is RichText) return widget.text.toPlainText().contains(needle);
-      if (widget is Text) {
-        final text = widget.data ?? widget.textSpan?.toPlainText() ?? '';
-        return text.contains(needle);
-      }
-      return false;
-    });
+  if (widget is RichText) return widget.text.toPlainText().contains(needle);
+  if (widget is Text) {
+    final text = widget.data ?? widget.textSpan?.toPlainText() ?? '';
+    return text.contains(needle);
+  }
+  return false;
+});
 
 const _fixtureHtml = '''
 <!doctype html>

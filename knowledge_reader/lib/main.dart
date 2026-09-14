@@ -4,9 +4,8 @@ import 'package:go_router/go_router.dart';
 
 import 'app/theme.dart';
 import 'application/providers.dart';
-import 'features/library/library_page.dart';
-import 'features/reader/reader_page.dart';
 import 'features/settings/settings_page.dart';
+import 'features/workspace/reader_workspace_page.dart';
 
 void main() {
   runApp(const ProviderScope(child: KnowledgeReaderApp()));
@@ -16,11 +15,11 @@ final _routerProvider = Provider<GoRouter>((ref) {
   return GoRouter(
     initialLocation: '/library',
     routes: [
-      GoRoute(path: '/library', builder: (context, state) => const LibraryPage()),
+      GoRoute(path: '/library', builder: (context, state) => const ReaderWorkspacePage()),
       GoRoute(
         path: '/reader/:itemId',
-        builder: (context, state) => ReaderPage(
-          itemId: Uri.decodeComponent(state.pathParameters['itemId'] ?? ''),
+        builder: (context, state) => ReaderWorkspacePage(
+          initialItemId: Uri.decodeComponent(state.pathParameters['itemId'] ?? ''),
         ),
       ),
       GoRoute(path: '/settings', builder: (context, state) => const SettingsPage()),

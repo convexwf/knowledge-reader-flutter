@@ -44,20 +44,30 @@ void main() {
       ProviderScope(
         overrides: [
           serverConfigProvider.overrideWith(() => _FakeServerConfig()),
-          catalogProvider.overrideWith(() => _FakeCatalog(CatalogState(
-                snapshot: CatalogSnapshot(schemaVersion: 2, serverTime: now, items: items),
-              ))),
+          catalogProvider.overrideWith(
+            () => _FakeCatalog(
+              CatalogState(
+                snapshot: CatalogSnapshot(
+                  schemaVersion: 2,
+                  serverTime: now,
+                  items: items,
+                ),
+              ),
+            ),
+          ),
           libraryIndexProvider.overrideWith(() => _FakeLibrary(library)),
           progressProvider.overrideWith(() => _FakeProgress(progress)),
           downloadProvider.overrideWith(() => _FakeDownloads(downloads)),
         ],
-        child: const MaterialApp(home: LibraryPage()),
+        child: const MaterialApp(home: LibraryPage(tabId: 'test')),
       ),
     );
     await tester.pump();
   }
 
-  testWidgets('shows download state, source host, size and reading progress', (tester) async {
+  testWidgets('shows download state, source host, size and reading progress', (
+    tester,
+  ) async {
     await pumpLibrary(
       tester,
       items: [
@@ -122,7 +132,9 @@ void main() {
   testWidgets('surfaces the download failure reason inline', (tester) async {
     await pumpLibrary(
       tester,
-      items: [item(itemId: 'url:sha256:ddd', title: '下载失败的条目', contentHash: 'ddd')],
+      items: [
+        item(itemId: 'url:sha256:ddd', title: '下载失败的条目', contentHash: 'ddd'),
+      ],
       downloads: {
         'url:sha256:ddd': const DownloadState(
           phase: DownloadPhase.failed,
@@ -135,28 +147,46 @@ void main() {
     expect(find.byIcon(Icons.refresh), findsOneWidget);
   });
 
-  testWidgets('announces packages removed by a server-side deletion', (tester) async {
-    final catalog = _FakeCatalog(CatalogState(
-      snapshot: CatalogSnapshot(schemaVersion: 2, serverTime: now, items: const []),
-    ));
-    final container = ProviderContainer(overrides: [
-      catalogProvider.overrideWith(() => catalog),
-      libraryIndexProvider.overrideWith(() => _FakeLibrary(const {})),
-      progressProvider.overrideWith(() => _FakeProgress(const {})),
-    ]);
+  testWidgets('announces packages removed by a server-side deletion', (
+    tester,
+  ) async {
+    final catalog = _FakeCatalog(
+      CatalogState(
+        snapshot: CatalogSnapshot(
+          schemaVersion: 2,
+          serverTime: now,
+          items: const [],
+        ),
+      ),
+    );
+    final container = ProviderContainer(
+      overrides: [
+        catalogProvider.overrideWith(() => catalog),
+        libraryIndexProvider.overrideWith(() => _FakeLibrary(const {})),
+        progressProvider.overrideWith(() => _FakeProgress(const {})),
+      ],
+    );
     addTearDown(container.dispose);
 
-    await tester.pumpWidget(UncontrolledProviderScope(
-      container: container,
-      child: const MaterialApp(home: LibraryPage()),
-    ));
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: LibraryPage(tabId: 'test')),
+      ),
+    );
     await tester.pump();
 
-    catalog.emit(CatalogState(
-      snapshot: CatalogSnapshot(schemaVersion: 2, serverTime: now, items: const []),
-      fromNetwork: true,
-      prunedCount: 2,
-    ));
+    catalog.emit(
+      CatalogState(
+        snapshot: CatalogSnapshot(
+          schemaVersion: 2,
+          serverTime: now,
+          items: const [],
+        ),
+        fromNetwork: true,
+        prunedCount: 2,
+      ),
+    );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
@@ -180,7 +210,8 @@ class _FakeCatalog extends CatalogNotifier {
 
 class _FakeServerConfig extends ServerConfigNotifier {
   @override
-  Future<ServerConfig> build() async => const ServerConfig(baseUrl: '', token: '');
+  Future<ServerConfig> build() async =>
+      const ServerConfig(baseUrl: '', token: '');
 }
 
 class _FakeLibrary extends LibraryIndexNotifier {

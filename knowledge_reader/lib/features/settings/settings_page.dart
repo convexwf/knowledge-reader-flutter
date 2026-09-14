@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/theme.dart';
 import '../../application/providers.dart';
+import '../../application/reader_tabs.dart';
 import '../../data/remote/server_client.dart';
 
 /// Connection state shown on the settings page.
@@ -46,6 +47,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
     final preferences = ref.watch(preferencesProvider).value ?? const ReaderPreferences();
     final library = ref.watch(libraryIndexProvider).value ?? const {};
+    final openReaderTabs = ref.watch(readerTabsProvider).value?.tabs.where((tab) => tab.isReader).length ?? 0;
 
     return Scaffold(
       appBar: AppBar(title: const Text('设置')),
@@ -97,8 +99,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           OutlinedButton.icon(
             icon: const Icon(Icons.delete_outline),
             label: const Text('清理全部离线内容'),
-            onPressed: library.isEmpty ? null : _clearLibrary,
+            onPressed: library.isEmpty || openReaderTabs > 0 ? null : _clearLibrary,
           ),
+          if (openReaderTabs > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                '请先关闭阅读中的标签页，再清理离线内容。',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
         ],
       ),
     );

@@ -1,11 +1,10 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../application/providers.dart';
+import '../../application/reader_tabs.dart';
 import '../../data/local/library_store.dart';
 import '../../data/remote/server_client.dart';
 import '../../domain/model/catalog.dart';
@@ -14,30 +13,15 @@ import '../../domain/model/catalog.dart';
 enum LocalContentState { notDownloaded, upToDate, needsUpdate }
 
 class LibraryPage extends ConsumerStatefulWidget {
-  const LibraryPage({super.key});
+  const LibraryPage({super.key, required this.tabId});
+
+  final String tabId;
 
   @override
   ConsumerState<LibraryPage> createState() => _LibraryPageState();
 }
 
 class _LibraryPageState extends ConsumerState<LibraryPage> {
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_syncAtStartup()));
-  }
-
-  Future<void> _syncAtStartup() async {
-    try {
-      await ref.read(serverConfigProvider.future);
-      await ref.read(catalogProvider.future);
-      if (!mounted) return;
-      await ref.read(catalogProvider.notifier).sync();
-    } catch (_) {
-      // The cached catalog remains visible if local initialization or sync fails.
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final catalog = ref.watch(catalogProvider);
@@ -110,6 +94,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     : RefreshIndicator(
                         onRefresh: () => _sync(context, ref),
                         child: ListView.separated(
+                          key: PageStorageKey<String>('library-${widget.tabId}'),
                           itemCount: items.length,
                           separatorBuilder: (_, _) => const Divider(height: 1),
                           itemBuilder: (context, index) {
@@ -209,7 +194,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         ],
       ),
       trailing: _trailing(ref, item, state, download),
-      onTap: () => _open(context, ref, item, state),
+      onTap: () => _open(ref, item, state, local),
       onLongPress: () => _showActions(context, ref, item, local, state),
     );
   }
@@ -224,11 +209,17 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   }
 
   Widget _trailing(WidgetRef ref, CatalogItem item, LocalContentState state, DownloadState? download) {
-    if (download?.isActive ?? false) {
+    if (download?.phase == DownloadPhase.downloading) {
       return IconButton(
         tooltip: '取消下载',
         icon: const Icon(Icons.close),
         onPressed: () => ref.read(downloadProvider.notifier).cancel(item.itemId),
+      );
+    }
+    if (download?.phase == DownloadPhase.installing) {
+      return const Padding(
+        padding: EdgeInsets.all(14),
+        child: SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2)),
       );
     }
     if (download?.hasFailed ?? false) {
@@ -260,23 +251,20 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   }
 
   Future<void> _open(
-    BuildContext context,
     WidgetRef ref,
     CatalogItem item,
     LocalContentState state,
+    LocalItemState? local,
   ) async {
-    // Capture the router first: the list rebuilds while downloading, which
-    // unmounts this row's context.
-    final router = GoRouter.of(context);
-    if (state == LocalContentState.upToDate) {
-      router.push('/reader/${Uri.encodeComponent(item.itemId)}');
+    final tabs = ref.read(readerTabsProvider.notifier);
+    if (state == LocalContentState.upToDate && local != null) {
+      tabs.openItem(widget.tabId, item, local.contentHash);
       return;
     }
-    await ref.read(downloadProvider.notifier).download(item);
-    final store = await ref.read(libraryStoreProvider.future);
-    final installed = (await store.readLibrary())[item.itemId];
+    final download = ref.read(downloadProvider.notifier);
+    final installed = await download.download(item);
     if (installed == null) return; // 失败时行内已经显示原因
-    router.push('/reader/${Uri.encodeComponent(item.itemId)}');
+    tabs.openItem(widget.tabId, item, installed.contentHash);
   }
 
   Future<void> _showActions(
@@ -286,8 +274,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     LocalItemState? local,
     LocalContentState state,
   ) async {
-    final router = GoRouter.of(context);
     final messenger = ScaffoldMessenger.of(context);
+    final tabs = ref.read(readerTabsProvider.notifier);
     await showModalBottomSheet<void>(
       context: context,
       builder: (sheetContext) => SafeArea(
@@ -301,7 +289,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               enabled: state == LocalContentState.upToDate,
               onTap: () {
                 Navigator.of(sheetContext).pop();
-                router.push('/reader/${Uri.encodeComponent(item.itemId)}');
+                final hash = local?.contentHash;
+                if (hash != null) tabs.openItem(widget.tabId, item, hash);
               },
             ),
             ListTile(
@@ -315,7 +304,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             ListTile(
               leading: const Icon(Icons.delete_outline),
               title: const Text('删除离线包'),
-              enabled: local != null,
+              enabled: local != null && !tabs.isItemOpen(item.itemId),
               onTap: () async {
                 Navigator.of(sheetContext).pop();
                 final store = await ref.read(libraryStoreProvider.future);

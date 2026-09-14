@@ -139,6 +139,7 @@ class LibraryStore {
   File get catalogCacheFile => File(p.join(rootDirectory.path, 'catalog-cache.json'));
   File get libraryFile => File(p.join(rootDirectory.path, 'library.json'));
   File get progressFile => File(p.join(rootDirectory.path, 'progress.json'));
+  File get readerTabsFile => File(p.join(rootDirectory.path, 'reader-tabs.json'));
   Directory get itemsDirectory => Directory(p.join(rootDirectory.path, 'items'));
   Directory get tempDirectory => Directory(p.join(cacheDirectory.path, 'tmp'));
 
@@ -193,6 +194,10 @@ class LibraryStore {
     if (cache.lastValidatedAt != null) 'lastValidatedAt': cache.lastValidatedAt!.toIso8601String(),
     if (cache.serverBaseUrl != null) 'serverBaseUrl': cache.serverBaseUrl,
   });
+
+  Future<Map<String, dynamic>?> readReaderTabs() => _readJsonMap(readerTabsFile);
+
+  Future<void> writeReaderTabs(Map<String, dynamic> state) => _writeJson(readerTabsFile, state);
 
   Future<Map<String, LocalItemState>> readLibrary() async {
     final json = await _readJsonMap(libraryFile);
@@ -269,7 +274,11 @@ class LibraryStore {
   /// content hash, move the staging directory into place, then switch the
   /// pointer in `library.json`. A crash before the pointer switch leaves the
   /// previous version intact.
-  Future<LocalItemState> installPackage({required String itemId, required File archiveFile}) async {
+  Future<LocalItemState> installPackage({
+    required String itemId,
+    required File archiveFile,
+    Set<String> preserveContentHashes = const {},
+  }) async {
     final itemRoot = itemDirectory(itemId);
     final staging = Directory(p.join(itemRoot.path, '.staging-${DateTime.now().microsecondsSinceEpoch}'));
     if (await staging.exists()) {
@@ -334,10 +343,11 @@ class LibraryStore {
 
       final target = contentDirectory(itemId, manifest.contentHash);
       if (await target.exists()) {
-        await target.delete(recursive: true);
+        await staging.delete(recursive: true);
+      } else {
+        await target.parent.create(recursive: true);
+        await staging.rename(target.path);
       }
-      await target.parent.create(recursive: true);
-      await staging.rename(target.path);
 
       final state = LocalItemState(
         itemId: itemId,
@@ -350,7 +360,7 @@ class LibraryStore {
       final library = await readLibrary();
       library[itemId] = state;
       await _writeLibrary(library);
-      await _pruneVersions(itemId, manifest.contentHash);
+      await _pruneVersions(itemId, manifest.contentHash, preserveContentHashes);
       return state;
     } catch (_) {
       if (await staging.exists()) {
@@ -377,11 +387,13 @@ class LibraryStore {
   /// Drops local packages (and their reading progress) whose items vanished
   /// from the server catalog. Returns the removed item ids.
   ///
-  /// Callers must only invoke this with a *fresh* catalog snapshot: pruning from
-  /// a stale or cached snapshot could delete content that still exists.
-  Future<List<String>> pruneMissing(Set<String> keepItemIds) async {
+  /// Callers must only invoke this with a fresh catalog snapshot or a 304 that
+  /// validates the cached snapshot against the same server.
+  Future<List<String>> pruneMissing(Set<String> keepItemIds, {Set<String> preserveItemIds = const {}}) async {
     final library = await readLibrary();
-    final orphans = library.keys.where((itemId) => !keepItemIds.contains(itemId)).toList(growable: false);
+    final orphans = library.keys
+        .where((itemId) => !keepItemIds.contains(itemId) && !preserveItemIds.contains(itemId))
+        .toList(growable: false);
     if (orphans.isEmpty) return const [];
 
     for (final itemId in orphans) {
@@ -407,12 +419,12 @@ class LibraryStore {
     return orphans;
   }
 
-  Future<void> _pruneVersions(String itemId, String keepHash) async {
+  Future<void> _pruneVersions(String itemId, String keepHash, Set<String> preserveHashes) async {
     final directory = itemDirectory(itemId);
     if (!await directory.exists()) return;
     await for (final entity in directory.list()) {
       if (entity is! Directory) continue;
-      if (p.basename(entity.path) == keepHash) continue;
+      if (p.basename(entity.path) == keepHash || preserveHashes.contains(p.basename(entity.path))) continue;
       await entity.delete(recursive: true);
     }
   }
