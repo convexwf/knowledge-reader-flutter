@@ -66,6 +66,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
 
       // Configure the server.
+      await waitFor(tester, find.byIcon(Icons.settings_outlined));
       await tester.tap(find.byIcon(Icons.settings_outlined));
       await waitFor(tester, find.text('服务地址'));
 
@@ -97,6 +98,15 @@ void main() {
       );
 
       expect(find.text('Android Smoke Article'), findsWidgets);
+      expect(find.byIcon(Icons.arrow_back), findsNothing);
+      final articleText = richTextContaining('offline reader smoke fixture');
+      await tester.tap(articleText.first);
+      await waitFor(tester, find.byIcon(Icons.list_alt));
+      await tester.drag(articleText.first, const Offset(0, -32));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.arrow_back), findsNothing);
+      await tester.tap(articleText.first);
+      await waitFor(tester, find.byIcon(Icons.list_alt));
       expect(find.byIcon(Icons.list_alt), findsOneWidget);
 
       // Open the app-bar window menu, create a list tab, then switch back to
@@ -115,6 +125,11 @@ void main() {
 
       await tester.tap(find.text('Android Smoke Article').last);
       await waitFor(tester, richTextContaining('offline reader smoke fixture'));
+      expect(find.byIcon(Icons.arrow_back), findsNothing);
+      await tester.tap(
+        richTextContaining('offline reader smoke fixture').first,
+      );
+      await waitFor(tester, find.byIcon(Icons.list_alt));
 
       await tester.tap(find.byKey(const ValueKey('open-workspace-tabs')));
       await waitFor(tester, find.text('条目列表'));
@@ -127,6 +142,9 @@ void main() {
       expect(find.byType(Dismissible), findsNWidgets(initialWindowCount));
       await tester.tap(find.byKey(const ValueKey('open-workspace-tabs')));
       await waitFor(tester, richTextContaining('offline reader smoke fixture'));
+      await tester.tap(find.byKey(const ValueKey('open-workspace-tabs')));
+      await tester.tap(find.byIcon(Icons.arrow_back));
+      await waitFor(tester, find.byIcon(Icons.settings_outlined));
     } finally {
       if (fixtureItemId.isNotEmpty) {
         await dio.delete<void>(
