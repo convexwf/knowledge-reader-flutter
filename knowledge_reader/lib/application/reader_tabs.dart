@@ -235,6 +235,7 @@ class ReaderTabsNotifier extends AsyncNotifier<ReaderTabsState> {
   }
 
   void updateLocation(String tabId, String itemId, ReaderLocation location) {
+    if (!ref.mounted) return;
     final current = state.value;
     if (current == null) return;
     final index = current.tabs.indexWhere(

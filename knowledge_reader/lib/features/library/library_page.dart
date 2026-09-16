@@ -13,9 +13,10 @@ import '../../domain/model/catalog.dart';
 enum LocalContentState { notDownloaded, upToDate, needsUpdate }
 
 class LibraryPage extends ConsumerStatefulWidget {
-  const LibraryPage({super.key, required this.tabId});
+  const LibraryPage({super.key, required this.tabId, this.tabSwitcher});
 
   final String tabId;
+  final Widget? tabSwitcher;
 
   @override
   ConsumerState<LibraryPage> createState() => _LibraryPageState();
@@ -61,6 +62,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             icon: const Icon(Icons.settings_outlined),
             onPressed: () => context.push('/settings'),
           ),
+          if (widget.tabSwitcher != null) widget.tabSwitcher!,
         ],
       ),
       body: catalog.when(

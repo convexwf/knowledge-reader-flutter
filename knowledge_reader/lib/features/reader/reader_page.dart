@@ -21,12 +21,14 @@ class ReaderPage extends ConsumerStatefulWidget {
     super.key,
     required this.tabId,
     required this.item,
+    this.tabSwitcher,
     this.contentHash,
     this.initialLocation,
   });
 
   final String tabId;
   final CatalogItem item;
+  final Widget? tabSwitcher;
   final String? contentHash;
   final ReaderLocation? initialLocation;
 
@@ -332,6 +334,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
                 icon: const Icon(Icons.list_alt),
                 onPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
               ),
+            if (widget.tabSwitcher != null) widget.tabSwitcher!,
           ],
         ),
         endDrawer:

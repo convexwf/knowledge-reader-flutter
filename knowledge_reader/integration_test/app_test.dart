@@ -99,22 +99,33 @@ void main() {
       expect(find.text('Android Smoke Article'), findsWidgets);
       expect(find.byIcon(Icons.list_alt), findsOneWidget);
 
-      // Open the mobile tab overview, create a list tab, then switch back to
-      // the reader and confirm closing that list selects its left neighbor.
-      await tester.tap(find.byKey(const ValueKey('open-tab-overview')));
-      await waitFor(tester, find.text('标签页 1/5'));
-      expect(find.text('当前'), findsOneWidget);
+      // Open the app-bar window menu, create a list tab, then switch back to
+      // the reader and swipe away the background list window.
+      await tester.tap(find.byKey(const ValueKey('open-workspace-tabs')));
+      await waitFor(tester, find.textContaining('离线阅读'));
+      final initialWindowCount = find.byType(Dismissible).evaluate().length;
+      expect(initialWindowCount, greaterThan(0));
 
-      await tester.tap(find.byKey(const ValueKey('new-tab-card')));
+      await tester.tap(find.byKey(const ValueKey('add-workspace-tab')));
       await waitFor(tester, find.text('知识库'));
-      await tester.tap(find.byKey(const ValueKey('open-tab-overview')));
-      await waitFor(tester, find.text('标签页 2/5'));
-      expect(find.text('Android Smoke Article'), findsOneWidget);
-      expect(find.text('当前'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('open-workspace-tabs')));
+      await waitFor(tester, find.text('条目列表'));
+      expect(find.byType(Dismissible), findsNWidgets(initialWindowCount + 1));
+      expect(find.text('Android Smoke Article'), findsWidgets);
 
-      await tester.tap(find.byTooltip('关闭标签页').last);
-      await waitFor(tester, find.text('标签页 1/5'));
-      await tester.tap(find.text('Android Smoke Article'));
+      await tester.tap(find.text('Android Smoke Article').last);
+      await waitFor(tester, richTextContaining('offline reader smoke fixture'));
+
+      await tester.tap(find.byKey(const ValueKey('open-workspace-tabs')));
+      await waitFor(tester, find.text('条目列表'));
+      final listTab = find.ancestor(
+        of: find.text('条目列表').last,
+        matching: find.byType(Dismissible),
+      );
+      await tester.drag(listTab, const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dismissible), findsNWidgets(initialWindowCount));
+      await tester.tap(find.byKey(const ValueKey('open-workspace-tabs')));
       await waitFor(tester, richTextContaining('offline reader smoke fixture'));
     } finally {
       if (fixtureItemId.isNotEmpty) {
