@@ -135,14 +135,15 @@ EPUB 不会形成集合：一整本书是一个 item，章节是同一文档中�
 
 ### 2.3 本地联调
 
-开发期把模拟器或真机指向本机的 knowledge-ingest-server：
+在仓库根目录执行 `./run-local.sh` 可一键启动或复用本机 Suite server，并以 `adb reverse` 连接 Android 模拟器或真机。脚本从容器读取 token，让本次调试构建使用本地 server，不改写应用已保存的 server 配置；Docker 服务使用原有 `knowledge-store`，不会清空数据。
+
+需要手动启动时，把设备的 18765 端口转发到宿主机的 18765（容器只发布在宿主 `127.0.0.1` 上）：
 
 ```bash
-# 把设备的 18765 端口转发到宿主机的 18765（容器只发布在宿主 127.0.0.1 上）
 adb reverse tcp:18765 tcp:18765
 ```
 
-随后在应用设置页填写 `http://127.0.0.1:18765` 与令牌。明文 HTTP 只对 debug 构建开放：`android/app/src/debug/AndroidManifest.xml` 里设置 `android:usesCleartextTraffic="true"`，release 构建不含该属性，因此仍强制 HTTPS。
+手动运行 Flutter 时，在应用设置页填写 `http://127.0.0.1:18765` 与令牌。明文 HTTP 只对 debug 构建开放：`android/app/src/debug/AndroidManifest.xml` 里设置 `android:usesCleartextTraffic="true"`，release 构建不含该属性，因此仍强制 HTTPS。
 
 端到端测试直接跑在设备上：
 
@@ -154,7 +155,7 @@ flutter test integration_test/app_test.dart -d <device-id>
 
 注意：`flutter test integration_test/...` 编译出的 APK 入口是测试监听器（`flutter_test_listener.dart`），单独安装启动会停在启动画面等待 VM service，不能当普通应用运行。手动体验请用 `flutter run -d <device>` 或先 `flutter build apk --debug` 再安装，不要把集成测试产出的 APK 当作可运行包。
 
-调试构建可以内置服务器配置，安装后无需手工填写：
+调试构建也可以内置服务器配置，安装后无需手工填写：
 
 ```bash
 flutter build apk --debug \
@@ -162,7 +163,7 @@ flutter build apk --debug \
   --dart-define=SERVER_TOKEN=dev-token
 ```
 
-`SERVER_BASE_URL` 非空且本地尚无配置时，应用会在首次启动把这两个值写入安全存储；已有配置仍然优先，用户之后在设置页的修改不会被覆盖。仅在本地调试构建中使用该方式，发布构建不要内置令牌。
+常规调试构建在 `SERVER_BASE_URL` 非空且本地尚无配置时，会把配置写入安全存储；已有配置仍然优先。`run-local.sh` 额外启用 `SERVER_CONFIG_OVERRIDE`，每次本地联调都临时使用本机服务，保存的配置不受影响。发布构建不要内置令牌。
 
 现有 `/api/items` 不足以支撑离线同步：它只有 `limit`（≤500），响应里没有内容指纹与包大小，客户端无法判断本地副本是否过期。因此需要新增一个目录快照端点，返回紧凑且字段稳定的元数据集合。
 
@@ -617,7 +618,7 @@ flowchart TD
 阅读器标签：
 
 - 正文：按 section 顺序渲染，实现见 `rendering-layer.md`。
-- 目录：抽屉或侧栏，按 package 中 `outline.json` 的标题、层级与 target 展示并跳转。
+- 目录：右侧抽屉按 `outline.json` 中标题的 level 构建树，初始全部展开；有子标题的节点可单独展开/收起，也可一键全部展开/收起。点击可用标题跳到对应 section；target 在当前文档中不存在时显示为禁用状态。
 - 顶栏：返回列表、标题、目录按钮、字号与主题快捷入口；系统返回键也回到同标签的库列表。
 - 标签切换后恢复该 Reader 的最近可见 section 与屏幕对齐位置。
 

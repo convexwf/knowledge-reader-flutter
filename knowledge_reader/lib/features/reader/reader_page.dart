@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,6 +15,7 @@ import '../../data/remote/server_client.dart';
 import '../../domain/model/catalog.dart';
 import '../../domain/model/document.dart';
 import 'inline_text.dart';
+import 'reader_outline_drawer.dart';
 import 'section_widgets.dart';
 
 class ReaderPage extends ConsumerStatefulWidget {
@@ -48,6 +50,10 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
   late final ReaderTabsNotifier _readerTabsNotifier;
   bool _hasUserInteractedWithPosition = false;
   bool _isShowingProgressConflict = false;
+  bool _showReaderControls = false;
+  int? _tapPointer;
+  Offset? _tapStartPosition;
+  bool _tapBecameScroll = false;
 
   @override
   void initState() {
@@ -88,6 +94,45 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     if (_hasUserInteractedWithPosition) return;
     _hasUserInteractedWithPosition = true;
     ref.read(readerProvider.notifier).noteReaderPositionInteraction();
+  }
+
+  void _handlePointerDown(PointerDownEvent event) {
+    if (_tapPointer != null) return;
+    _tapPointer = event.pointer;
+    _tapStartPosition = event.position;
+    _tapBecameScroll = false;
+  }
+
+  void _handlePointerMove(PointerMoveEvent event) {
+    if (event.pointer != _tapPointer || _tapBecameScroll) return;
+    final start = _tapStartPosition;
+    if (start != null && (event.position - start).distance > kTouchSlop) {
+      _tapBecameScroll = true;
+      _setReaderControlsVisible(false);
+    }
+  }
+
+  void _handlePointerUp(PointerUpEvent event) {
+    if (event.pointer != _tapPointer) return;
+    if (!_tapBecameScroll) {
+      _setReaderControlsVisible(!_showReaderControls);
+    }
+    _resetTapTracking();
+  }
+
+  void _handlePointerCancel(PointerCancelEvent event) {
+    if (event.pointer == _tapPointer) _resetTapTracking();
+  }
+
+  void _resetTapTracking() {
+    _tapPointer = null;
+    _tapStartPosition = null;
+    _tapBecameScroll = false;
+  }
+
+  void _setReaderControlsVisible(bool visible) {
+    if (!mounted || _showReaderControls == visible) return;
+    setState(() => _showReaderControls = visible);
   }
 
   void _scheduleProgressSave() {
@@ -305,45 +350,49 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
       child: Scaffold(
         key: _scaffoldKey,
         backgroundColor: theme.background,
-        appBar: AppBar(
-          automaticallyImplyLeading: false,
-          leading: IconButton(
-            tooltip: '返回列表',
-            icon: const Icon(Icons.arrow_back),
-            onPressed: _returnToLibrary,
-          ),
-          title: Text(
-            currentReaderState?.item.title ?? widget.item.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          actions: [
-            IconButton(
-              tooltip: '字号',
-              icon: const Icon(Icons.format_size),
-              onPressed: () => _showFontSheet(context),
-            ),
-            IconButton(
-              tooltip: '主题',
-              icon: const Icon(Icons.contrast),
-              onPressed: () => _cycleTheme(preferences),
-            ),
-            if (currentReaderState?.document != null)
-              IconButton(
-                tooltip: '目录',
-                icon: const Icon(Icons.list_alt),
-                onPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
-              ),
-            if (widget.tabSwitcher != null) widget.tabSwitcher!,
-          ],
-        ),
+        appBar: _showReaderControls
+            ? AppBar(
+                automaticallyImplyLeading: false,
+                leading: IconButton(
+                  tooltip: '返回列表',
+                  icon: const Icon(Icons.arrow_back),
+                  onPressed: _returnToLibrary,
+                ),
+                title: Text(
+                  currentReaderState?.item.title ?? widget.item.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                actions: [
+                  IconButton(
+                    tooltip: '字号',
+                    icon: const Icon(Icons.format_size),
+                    onPressed: () => _showFontSheet(context),
+                  ),
+                  IconButton(
+                    tooltip: '主题',
+                    icon: const Icon(Icons.contrast),
+                    onPressed: () => _cycleTheme(preferences),
+                  ),
+                  if (currentReaderState?.document != null)
+                    IconButton(
+                      tooltip: '目录',
+                      icon: const Icon(Icons.list_alt),
+                      onPressed: () =>
+                          _scaffoldKey.currentState?.openEndDrawer(),
+                    ),
+                  if (widget.tabSwitcher != null) widget.tabSwitcher!,
+                ],
+              )
+            : null,
         endDrawer:
             currentReaderState?.document == null ||
                 currentReaderState?.outline == null
             ? null
-            : _OutlineDrawer(
+            : ReaderOutlineDrawer(
                 document: currentReaderState!.document!,
                 outline: currentReaderState.outline!,
+                readerTheme: theme,
                 onSelect: (index) {
                   _noteReaderPositionInteraction();
                   Navigator.of(context).pop();
@@ -353,17 +402,24 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
                   );
                 },
               ),
-        body: switch (state) {
-          AsyncLoading() => const Center(child: CircularProgressIndicator()),
-          AsyncError(:final error) => _message('加载失败：$error'),
-          _ when currentReaderState == null => const Center(
-            child: CircularProgressIndicator(),
-          ),
-          _ when currentReaderState.document == null => _message(
-            currentReaderState.warning ?? '没有可显示的内容',
-          ),
-          _ => _document(currentReaderState, baseStyle, preferences),
-        },
+        body: Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: _handlePointerDown,
+          onPointerMove: _handlePointerMove,
+          onPointerUp: _handlePointerUp,
+          onPointerCancel: _handlePointerCancel,
+          child: switch (state) {
+            AsyncLoading() => const Center(child: CircularProgressIndicator()),
+            AsyncError(:final error) => _message('加载失败：$error'),
+            _ when currentReaderState == null => const Center(
+              child: CircularProgressIndicator(),
+            ),
+            _ when currentReaderState.document == null => _message(
+              currentReaderState.warning ?? '没有可显示的内容',
+            ),
+            _ => _document(currentReaderState, baseStyle, preferences),
+          },
+        ),
       ),
     );
   }
@@ -387,6 +443,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
         if (notification is UserScrollNotification &&
             notification.direction != ScrollDirection.idle) {
           _noteReaderPositionInteraction();
+          _setReaderControlsVisible(false);
         }
         return false;
       },
@@ -600,56 +657,6 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _OutlineDrawer extends StatelessWidget {
-  const _OutlineDrawer({
-    required this.document,
-    required this.outline,
-    required this.onSelect,
-  });
-
-  final KnowledgeDocument document;
-  final DocumentOutline outline;
-  final void Function(int listIndex) onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    return Drawer(
-      child: SafeArea(
-        child: outline.entries.isEmpty
-            ? const Center(child: Text('本文档没有标题'))
-            : ListView(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                children: [
-                  for (final entry in outline.entries) _outlineTile(entry),
-                ],
-              ),
-      ),
-    );
-  }
-
-  Widget _outlineTile(DocumentOutlineEntry entry) {
-    final sectionIndex = entry.target == 'top'
-        ? -1
-        : document.sections.indexWhere(
-            (section) =>
-                section.sectionId == entry.target ||
-                section.anchorId == entry.target,
-          );
-    final isAvailable = entry.target == 'top' || sectionIndex >= 0;
-    final listIndex = sectionIndex < 0 ? 0 : sectionIndex + 1;
-    return ListTile(
-      dense: true,
-      contentPadding: EdgeInsets.only(
-        left: 16 + (entry.level - 1) * 14.0,
-        right: 12,
-      ),
-      title: Text(entry.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-      enabled: isAvailable,
-      onTap: isAvailable ? () => onSelect(listIndex) : null,
     );
   }
 }

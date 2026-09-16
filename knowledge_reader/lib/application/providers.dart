@@ -38,10 +38,17 @@ class ServerConfigNotifier extends AsyncNotifier<ServerConfig> {
     'SERVER_TOKEN',
     defaultValue: 'dev-token',
   );
+  static const _overrideStoredConfig = bool.fromEnvironment(
+    'SERVER_CONFIG_OVERRIDE',
+  );
 
   @override
   Future<ServerConfig> build() async {
     final storage = ref.read(secureStorageProvider);
+    if (_overrideStoredConfig && _defaultBaseUrl.isNotEmpty) {
+      return ServerConfig(baseUrl: _defaultBaseUrl, token: _defaultToken);
+    }
+
     final raw = await storage.read(key: _configKey);
     if (raw != null && raw.isNotEmpty) {
       try {
