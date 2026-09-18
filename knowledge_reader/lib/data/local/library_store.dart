@@ -132,6 +132,7 @@ class LibraryStore {
     final cache = cacheOverride ?? Directory(p.join((await getTemporaryDirectory()).path, 'library'));
     final store = LibraryStore._(root, cache);
     await store.ensureLayout();
+    await store._prunePartialDownloads();
     return store;
   }
 
@@ -159,6 +160,16 @@ class LibraryStore {
     await for (final entity in staging.list()) {
       if (entity is Directory && p.basename(entity.path).startsWith('.staging-')) {
         await entity.delete(recursive: true);
+      }
+    }
+  }
+
+  Future<void> _prunePartialDownloads() async {
+    final downloads = Directory(p.join(cacheDirectory.path, 'downloads'));
+    if (await downloads.exists()) {
+      final expiration = DateTime.now().subtract(const Duration(days: 7));
+      await for (final file in downloads.list().where((entry) => entry is File)) {
+        if ((await file.stat()).modified.isBefore(expiration)) await file.delete();
       }
     }
   }
@@ -205,8 +216,26 @@ class LibraryStore {
   Future<Map<String, dynamic>?> readReaderCache(String server, String key) =>
       _readJsonMap(_readerCacheFile(server, key));
 
-  Future<void> writeReaderCache(String server, String key, Map<String, dynamic> data) =>
-      _writeJson(_readerCacheFile(server, key), data);
+  final _readerCacheWrites = <String, Future<void>>{};
+
+  Future<void> writeReaderCache(
+    String server,
+    String key,
+    Map<String, dynamic> data, {
+    bool Function()? isCurrent,
+  }) {
+    final file = _readerCacheFile(server, key);
+    Future<void> write() async {
+      if (isCurrent?.call() ?? true) await _writeJson(file, data);
+    }
+
+    final pending = _readerCacheWrites[file.path] ?? Future<void>.value();
+    final operation = pending.then((_) => write(), onError: (Object _, StackTrace _) => write());
+    _readerCacheWrites[file.path] = operation;
+    return operation.whenComplete(() {
+      if (identical(_readerCacheWrites[file.path], operation)) _readerCacheWrites.remove(file.path);
+    });
+  }
 
   Future<Map<String, dynamic>?> readReaderTabs() => _readJsonMap(readerTabsFile);
 
@@ -279,7 +308,9 @@ class LibraryStore {
       File(p.join(contentDirectory(itemId, contentHash).path, 'assets', assetId));
 
   /// Downloads land here before verification.
-  File tempArchive(String itemId) => File(p.join(tempDirectory.path, '${encodePathSegment(itemId)}.package.zip'));
+  File tempArchive(String itemId) => File(p.join(
+    cacheDirectory.path, 'downloads', '${encodePathSegment(itemId)}.package.zip',
+  ));
 
   /// Installs a downloaded package atomically and returns the new local state.
   ///

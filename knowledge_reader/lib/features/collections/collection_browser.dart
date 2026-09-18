@@ -30,9 +30,7 @@ Future<void> browseCollections(
   final downloader = ref.read(downloadProvider.notifier);
   final local = (await ref.read(libraryIndexProvider.future))[selected.itemId];
   if (!context.mounted) return;
-  if (local != null &&
-      (local.contentHash == selected.contentHash ||
-          ref.read(catalogProvider).value?.isOffline == true)) {
+  if (local != null) {
     tabs.openItem(tabId, selected, local.contentHash);
     return;
   }

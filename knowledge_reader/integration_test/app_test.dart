@@ -202,7 +202,8 @@ void main() {
       await tester.longPress(articleText.first);
       await waitFor(tester, find.text('高亮'));
       await tester.tap(find.text('高亮').first);
-      await waitFor(tester, find.text('已添加高亮'));
+      await waitFor(tester, find.text('已保存高亮，待同步'));
+      await waitFor(tester, find.byIcon(Icons.edit_note));
       final markResponse = await dio.get<Map<String, dynamic>>(
         '/api/documents/${Uri.encodeComponent(docId)}/annotations',
       );
@@ -227,7 +228,7 @@ void main() {
         tester,
         find.descendant(
           of: find.byType(BottomSheet),
-          matching: find.textContaining('测试高亮备注'),
+          matching: find.textContaining('测试高亮备注\nFlutter Reader'),
         ),
       );
       final edited = await dio.get<Map<String, dynamic>>(

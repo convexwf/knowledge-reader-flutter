@@ -202,8 +202,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         ],
       ),
       trailing: _trailing(ref, item, state, download),
-      onTap: () => _open(ref, item, state, local),
-      onLongPress: () => _showActions(context, ref, item, local, state),
+      onTap: () => _open(ref, item, local),
+      onLongPress: () => _showActions(context, ref, item, local),
     );
   }
 
@@ -261,11 +261,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   Future<void> _open(
     WidgetRef ref,
     CatalogItem item,
-    LocalContentState state,
     LocalItemState? local,
   ) async {
     final tabs = ref.read(readerTabsProvider.notifier);
-    if (state == LocalContentState.upToDate && local != null) {
+    if (local != null) {
       tabs.openItem(widget.tabId, item, local.contentHash);
       return;
     }
@@ -280,7 +279,6 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     WidgetRef ref,
     CatalogItem item,
     LocalItemState? local,
-    LocalContentState state,
   ) async {
     final messenger = ScaffoldMessenger.of(context);
     final tabs = ref.read(readerTabsProvider.notifier);
@@ -293,8 +291,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             ListTile(
               leading: const Icon(Icons.menu_book_outlined),
               title: const Text('打开'),
-              subtitle: state == LocalContentState.upToDate ? null : const Text('需要先下载离线包'),
-              enabled: state == LocalContentState.upToDate,
+              subtitle: local == null ? const Text('需要先下载离线包') : null,
+              enabled: local != null,
               onTap: () {
                 Navigator.of(sheetContext).pop();
                 final hash = local?.contentHash;

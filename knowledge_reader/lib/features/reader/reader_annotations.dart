@@ -3,7 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../application/providers.dart';
+import '../../application/annotation_outbox.dart';
 import '../../application/reader_content_providers.dart';
 import '../../data/remote/server_client.dart';
 import '../../domain/model/reader_content.dart';
@@ -72,12 +72,8 @@ Future<void> createReaderAnnotation(
   required String type,
   String? quote,
 }) async {
-  final client = ref.read(serverClientProvider);
+  final outbox = ref.read(annotationOutboxProvider.notifier);
   final snackbar = ScaffoldMessenger.of(context);
-  if (client == null) {
-    snackbar.showSnackBar(const SnackBar(content: Text('连接服务器后才能保存标注')));
-    return;
-  }
   String? note;
   if (type == 'note' || type == 'todo') {
     note = await _editText(context, type);
@@ -91,31 +87,37 @@ Future<void> createReaderAnnotation(
     (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
   ).join();
   try {
-    await client.saveAnnotation(
-      itemId: itemId,
-      docId: docId,
-      annotation: {
-        'annotation_id': id,
-        'doc_id': docId,
-        'section_id': sectionId,
-        'type': type,
-        'created_at': now,
-        'updated_at': now,
-        'created_by': {'name': 'Flutter Reader', 'source': 'system'},
-        if (quote != null)
-          'text_ref': String.fromCharCodes(quote.runes.take(500)),
-        'note': ?note,
-        if (type == 'todo') 'status': 'open',
-      },
+    await outbox.enqueue(
+      PendingAnnotation(
+        itemId: itemId,
+        docId: docId,
+        id: id,
+        body: {
+          'annotation_id': id,
+          'doc_id': docId,
+          'section_id': sectionId,
+          'type': type,
+          'created_at': now,
+          'updated_at': now,
+          'created_by': {'name': 'Flutter Reader', 'source': 'system'},
+          if (quote != null)
+            'text_ref': String.fromCharCodes(quote.runes.take(500)),
+          'note': ?note,
+          if (type == 'todo') 'status': 'open',
+        },
+      ),
     );
     if (!context.mounted) return;
-    ref.invalidate(annotationsProvider(docId));
     snackbar.showSnackBar(
-      SnackBar(content: Text('已添加${annotationLabel(type)}')),
+      SnackBar(content: Text('已保存${annotationLabel(type)}，待同步')),
     );
-  } on ServerException catch (error) {
+  } catch (error) {
     if (context.mounted) {
-      snackbar.showSnackBar(SnackBar(content: Text(error.message)));
+      snackbar.showSnackBar(
+        SnackBar(
+          content: Text(error is ServerException ? error.message : '无法保存本地标注'),
+        ),
+      );
     }
   }
 }
@@ -200,8 +202,8 @@ class _ReaderAnnotationsSheetState
   bool _saving = false;
 
   Future<void> _update(ReaderAnnotation mark, String action) async {
-    final client = ref.read(serverClientProvider);
-    if (_saving || client == null) return;
+    final outbox = ref.read(annotationOutboxProvider.notifier);
+    if (_saving) return;
     setState(() => _saving = true);
     try {
       if (action == 'delete') {
@@ -222,34 +224,39 @@ class _ReaderAnnotationsSheetState
           ),
         );
         if (confirmed != true || !mounted) return;
-        await client.deleteAnnotation(
-          itemId: widget.itemId,
-          annotationId: mark.id,
-          expectedUpdatedAt: mark.updatedAt,
+        await outbox.enqueue(
+          PendingAnnotation(
+            itemId: widget.itemId,
+            docId: widget.docId,
+            id: mark.id,
+            expectedUpdatedAt: mark.updatedAt,
+          ),
         );
       } else {
         final note = action == 'edit'
             ? await _editText(context, mark.type, initial: mark.note)
             : null;
         if (!mounted || (action == 'edit' && note == null)) return;
-        await client.saveAnnotation(
-          itemId: widget.itemId,
-          docId: widget.docId,
-          annotation: mark.edited(
-            note: note,
-            done: action == 'status' ? !mark.done : null,
+        await outbox.enqueue(
+          PendingAnnotation(
+            itemId: widget.itemId,
+            docId: widget.docId,
+            id: mark.id,
+            body: mark.edited(
+              note: note,
+              done: action == 'status' ? !mark.done : null,
+            ),
+            expectedUpdatedAt: mark.updatedAt,
           ),
-          expectedUpdatedAt: mark.updatedAt,
         );
       }
-      if (mounted) ref.invalidate(annotationsProvider(widget.docId));
-    } on ServerException catch (error) {
+    } catch (error) {
       if (!mounted) return;
-      if (error.statusCode == 412) {
-        ref.invalidate(annotationsProvider(widget.docId));
-      }
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error.message)));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error is ServerException ? error.message : '无法保存本地标注'),
+        ),
+      );
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -260,6 +267,17 @@ class _ReaderAnnotationsSheetState
     final state = ref.watch(annotationsProvider(widget.docId));
     final current = widget.currentSectionId;
     final focused = widget.focusSectionId;
+    final pending = ref
+        .watch(annotationOutboxProvider)
+        .where(
+          (entry) =>
+              entry.docId == widget.docId &&
+              (focused == null ||
+                  entry.deleting ||
+                  entry.body?['section_id'] == focused),
+        )
+        .toList();
+    final outbox = ref.read(annotationOutboxProvider.notifier);
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
@@ -298,76 +316,118 @@ class _ReaderAnnotationsSheetState
           ),
         ],
       ),
-      body: state.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, _) => Center(
-          child: Text(error is ServerException ? error.message : '无法加载标注'),
-        ),
-        data: (all) {
-          final marks = focused == null
-              ? all
-              : all
-                    .where(
-                      (mark) => mark.sectionId == focused && !mark.orphaned,
-                    )
-                    .toList();
-          return marks.isEmpty
-              ? const Center(child: Text('暂无标注，可长按正文选中文字后添加。'))
-              : ListView.builder(
-                  itemCount: marks.length,
-                  itemBuilder: (context, index) {
-                    final mark = marks[index];
-                    return ListTile(
+      body: Column(
+        children: [
+          if (pending.isNotEmpty)
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final draft in pending)
+                    ListTile(
                       title: Text(
-                        [
-                          annotationLabel(mark.type),
-                          if (mark.type == 'todo') mark.done ? '已完成' : '待完成',
-                          if (mark.orphaned) '位置失效',
-                        ].join(' · '),
+                        draft.error ?? (draft.deleting ? '删除待同步' : '标注待同步'),
                       ),
                       subtitle: Text(
-                        [
-                          if (mark.quote != null) mark.quote!,
-                          if (mark.note != null) mark.note!,
-                          if (mark.author != null) mark.author!,
-                        ].join('\n'),
-                      ),
-                      onTap: mark.orphaned
-                          ? null
-                          : () {
-                              Navigator.pop(context);
-                              widget.onJump(mark.sectionId);
-                            },
-                      trailing: PopupMenuButton<String>(
-                        tooltip: '标注操作',
-                        enabled: !_saving,
-                        onSelected: (action) => _update(mark, action),
-                        itemBuilder: (_) => [
-                          if ([
-                            'highlight',
-                            'note',
-                            'todo',
-                            'bookmark',
-                          ].contains(mark.type))
-                            const PopupMenuItem(
-                              value: 'edit',
-                              child: Text('编辑'),
+                        draft.body?['note'] as String? ??
+                            draft.body?['text_ref'] as String? ??
+                            annotationLabel(
+                              draft.body?['type'] as String? ?? '',
                             ),
-                          if (mark.type == 'todo')
-                            PopupMenuItem(
-                              value: 'status',
-                              child: Text(mark.done ? '重新打开' : '完成待办'),
-                            ),
-                          const PopupMenuItem(
-                            value: 'delete',
-                            child: Text('删除'),
-                          ),
-                        ],
                       ),
-                    );
-                  },
-                );
-        },
+                      trailing: draft.error == null
+                          ? TextButton(
+                              onPressed: () => outbox.sync(force: true),
+                              child: const Text('重试'),
+                            )
+                          : TextButton(
+                              onPressed: () => outbox.discard(draft),
+                              child: const Text('放弃草稿'),
+                            ),
+                    ),
+                ],
+              ),
+            ),
+          Expanded(
+            child: state.when(
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (error, _) => Center(
+                child: Text(
+                  error is ServerException ? error.message : '无法加载标注',
+                ),
+              ),
+              data: (all) {
+                final marks = focused == null
+                    ? all
+                    : all
+                          .where(
+                            (mark) =>
+                                mark.sectionId == focused && !mark.orphaned,
+                          )
+                          .toList();
+                return marks.isEmpty
+                    ? const Center(child: Text('暂无标注，可长按正文选中文字后添加。'))
+                    : ListView.builder(
+                        itemCount: marks.length,
+                        itemBuilder: (context, index) {
+                          final mark = marks[index];
+                          return ListTile(
+                            title: Text(
+                              [
+                                annotationLabel(mark.type),
+                                if (mark.type == 'todo')
+                                  mark.done ? '已完成' : '待完成',
+                                if (mark.orphaned) '位置失效',
+                              ].join(' · '),
+                            ),
+                            subtitle: Text(
+                              [
+                                if (mark.quote != null) mark.quote!,
+                                if (mark.note != null) mark.note!,
+                                if (mark.author != null) mark.author!,
+                              ].join('\n'),
+                            ),
+                            onTap: mark.orphaned
+                                ? null
+                                : () {
+                                    Navigator.pop(context);
+                                    widget.onJump(mark.sectionId);
+                                  },
+                            trailing: PopupMenuButton<String>(
+                              tooltip: '标注操作',
+                              enabled:
+                                  !_saving &&
+                                  !pending.any((draft) => draft.id == mark.id),
+                              onSelected: (action) => _update(mark, action),
+                              itemBuilder: (_) => [
+                                if ([
+                                  'highlight',
+                                  'note',
+                                  'todo',
+                                  'bookmark',
+                                ].contains(mark.type))
+                                  const PopupMenuItem(
+                                    value: 'edit',
+                                    child: Text('编辑'),
+                                  ),
+                                if (mark.type == 'todo')
+                                  PopupMenuItem(
+                                    value: 'status',
+                                    child: Text(mark.done ? '重新打开' : '完成待办'),
+                                  ),
+                                const PopupMenuItem(
+                                  value: 'delete',
+                                  child: Text('删除'),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }

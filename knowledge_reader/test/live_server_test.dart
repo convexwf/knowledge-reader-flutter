@@ -68,10 +68,27 @@ void main() {
         rootOverride: Directory(p.join(workspace.path, 'support')),
         cacheOverride: Directory(p.join(workspace.path, 'cache')),
       );
+      final archive = store.tempArchive(itemId);
+      final prefix = await dio.get<List<int>>(
+        '/api/items/${Uri.encodeComponent(itemId)}/package',
+        options: Options(
+          responseType: ResponseType.bytes,
+          headers: {'x-package-resume': '1', 'range': 'bytes=0-63'},
+        ),
+      );
+      expect(prefix.statusCode, 206);
+      await archive.parent.create(recursive: true);
+      await archive.writeAsBytes(prefix.data!);
+      await File('${archive.path}.resume').writeAsString(jsonEncode({
+        'server': baseUrl, 'item': itemId, 'etag': prefix.headers.value('etag'),
+      }));
+      final progress = <int>[];
       final download = await client.downloadPackage(
         itemId: itemId,
-        target: store.tempArchive(itemId),
+        target: archive,
+        onProgress: (bytes, _) => progress.add(bytes),
       );
+      expect(progress.first, 64, reason: 'live server resumes at the saved offset');
       expect(download.notModified, isFalse, reason: 'server should return 200 for a fresh etag');
       expect(download.file, isNotNull);
       expect(download.etag, '"${entry.contentHash}"');

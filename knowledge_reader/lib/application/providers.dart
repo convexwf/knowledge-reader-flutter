@@ -655,6 +655,11 @@ class ReaderNotifier extends AsyncNotifier<ReaderState?> {
     );
   }
 
+  void refreshProgress() {
+    final opened = state.value;
+    if (opened != null) _syncProgressInBackground(opened);
+  }
+
   void _syncProgressInBackground(ReaderState opened) {
     final client = ref.read(serverClientProvider);
     final document = opened.document;

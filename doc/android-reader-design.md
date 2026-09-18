@@ -96,9 +96,9 @@ Knowledge Reader 是 `knowledge-suite` 的 Android 阅读客户端。它把服�
 | 端点 | 用途 |
 | --- | --- |
 | `GET /api/health` | 连通性与版本探测（免鉴权） |
-| `GET /api/sync/collections` | 获取合集与有序成员。客户端用目录快照中的条目显示标题和下载内容 |
+| `GET /api/sync/collections` | 获取合集与有序成员，支持 ETag/304 |
 | `GET /api/documents/:docId/translations?target_lang=` | 获取指定文档版本的译文，支持 ETag/304 |
-| `GET /api/documents/:docId/annotations` | 获取当前文档版本的共享标注 |
+| `GET /api/documents/:docId/annotations` | 获取当前文档版本的共享标注，支持 ETag/304 |
 | `POST /api/documents/:docId/annotations` | 创建高亮、笔记、待办或书签 |
 | `POST /api/items/:itemId/annotations` | 带 `If-Match` 修改标注 |
 | `DELETE /api/items/:itemId/annotations/:annotationId` | 带 `If-Match` 删除标注 |
@@ -281,7 +281,7 @@ knowledge-reader-flutter/
 ├── library.json                  # 已下载 item 与版本指针（可重建）
 ├── progress.json                 # 阅读进度（丢失可接受）
 ├── reader-tabs.json              # 最多 5 个标签页、当前标签、阅读版本与位置
-├── reader-cache/<server>/        # 合集快照、按文档和语言保存的译文、按文档保存的标注
+├── reader-cache/<server>/        # 读侧缓存与待同步标注
 └── items/
     └── <itemId>/
         ├── <contentHash>/        # 解压后的不可变内容目录
@@ -293,7 +293,8 @@ knowledge-reader-flutter/
         └── ...
 
 <cache>/library/
-├── tmp/                          # 下载中的 zip（启动时清空）
+├── downloads/                    # 下载中的 ZIP 和续传校验标识
+├── tmp/                          # 启动时清理的临时文件
 └── trash/                        # 待回收的旧版本目录（启动时删除）
 ```
 
@@ -491,6 +492,8 @@ If-None-Match: "<contentHash>"
 
 `206 Partial Content` 与断点续传列为后续版本能力；v1 依赖整包重下，配合 `ETag` 已能避免无谓传输。
 
+客户端用 `X-Package-Resume: 1` 请求与 ZIP 字节绑定的强 ETag，并通过 `X-Package-Content-ETag` 读取原有的内容指纹。中断时保留已写入字节和 ZIP ETag。下次下载发送 `Range` 和 `If-Range`，仅在 `206` 的起点、总大小和 ETag 匹配时追加；服务端返回整包时重新写入。完整包仍走原有完整性校验与原子安装。
+
 ## 7 同步流程
 
 ### 7.1 首次同步
@@ -606,7 +609,7 @@ flowchart TD
 
 - 顶部：同步按钮；目录同步失败时显示感叹号图标与“离线”，不隐藏缓存列表。
 - 列表项：标题、来源类型标识、更新时间、本机缓存状态（未下载/本机已缓存/需更新）、占用大小。
-- 点击已缓存 item 立即进入该标签的 Reader；点击未缓存或需更新 item 时留在列表显示下载和安装进度，只有安装成功后才进入 Reader，失败保留列表并提供重试。
+- 点击已缓存 item 立即阅读本机版本，更新按钮单独下载新版。点击未下载条目时显示下载和安装进度，安装成功后进入 Reader。
 - 合集入口按服务端成员顺序展示文章。点击文章走同一离线包打开流程；离线时可从上次成功读取的合集打开已下载文章。
 
 阅读器标签：
@@ -614,9 +617,9 @@ flowchart TD
 - 正文：按 section 顺序渲染，实现见 `rendering-layer.md`。
 - 目录：右侧抽屉按 `outline.json` 中标题的 level 构建树，初始全部展开；有子标题的节点可单独展开/收起，也可一键全部展开/收起。点击可用标题跳到对应 section；target 在当前文档中不存在时显示为禁用状态。
 - 顶栏提供返回列表、目录、字号、主题及更多菜单。更多菜单中可以选译文语言、查看本文所属合集、跳到合集的上一篇或下一篇，或打开标注列表。
-- 译文成功获取后按文档版本和语言缓存，断网时可再次打开。缓存有 ETag 时做条件请求。
+- 译文、合集和标注先显示本地缓存，再用 ETag 在后台校验。切换文档时取消已离开页面的请求。临时网络故障触发退避重试，返回前台时校验活跃页面。
 - 长按正文选区可添加高亮、笔记或待办。标注列表支持跳转、编辑、删除、完成或重开待办，并可在当前段落添加笔记、待办或书签。失效锚点只在列表显示。
-- 成功拉取的标注可离线查看。写入需要联网，编辑或删除携带服务端最近的 `updated_at`，服务端返回 412 时刷新列表。
+- 新增、编辑和删除标注先写入本地持久队列。联网后按序补传，先核对文档版本和标注 ID。编辑或删除携带最近的 `updated_at`。服务端冲突时保留草稿供核对，并刷新标注列表。
 - 标签切换后恢复该 Reader 的最近可见 section 与屏幕对齐位置。
 
 设置（`/settings`）：
