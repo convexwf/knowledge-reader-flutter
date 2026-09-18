@@ -195,6 +195,19 @@ class LibraryStore {
     if (cache.serverBaseUrl != null) 'serverBaseUrl': cache.serverBaseUrl,
   });
 
+  File _readerCacheFile(String server, String key) => File(p.join(
+    rootDirectory.path,
+    'reader-cache',
+    sha256Hex(utf8.encode(server)),
+    '${encodePathSegment(key)}.json',
+  ));
+
+  Future<Map<String, dynamic>?> readReaderCache(String server, String key) =>
+      _readJsonMap(_readerCacheFile(server, key));
+
+  Future<void> writeReaderCache(String server, String key, Map<String, dynamic> data) =>
+      _writeJson(_readerCacheFile(server, key), data);
+
   Future<Map<String, dynamic>?> readReaderTabs() => _readJsonMap(readerTabsFile);
 
   Future<void> writeReaderTabs(Map<String, dynamic> state) => _writeJson(readerTabsFile, state);

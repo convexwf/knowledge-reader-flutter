@@ -16,7 +16,10 @@ import 'package:path/path.dart' as p;
 /// client code path: catalog snapshot → package download → integrity check →
 /// atomic install → document parse.
 void main() {
-  const baseUrl = 'http://127.0.0.1:18765';
+  const baseUrl = String.fromEnvironment(
+    'SERVER_BASE_URL',
+    defaultValue: 'http://127.0.0.1:18765',
+  );
   const token = 'dev-token';
 
   test('live server: catalog to installed document', () async {

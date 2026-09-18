@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -113,6 +114,70 @@ class ServerClient {
     return CatalogFetchResult(snapshot: snapshot, etag: responseEtag);
   }
 
+  Future<Map<String, dynamic>> fetchCollections() async =>
+      _asMap((await _get('/api/sync/collections')).data);
+
+  Future<({Map<String, dynamic>? bundle, String? etag})> fetchTranslation(
+    String docId,
+    String language, {
+    String? etag,
+  }) async {
+    final response = await _get(
+      '/api/documents/${Uri.encodeComponent(docId)}/translations',
+      queryParameters: {'target_lang': language},
+      options: Options(headers: _ifNoneMatch(etag)),
+    );
+    return (
+      bundle: response.statusCode == 304 ? null : _asMap(response.data),
+      etag: _etagOf(response.headers) ?? (response.statusCode == 304 ? etag : null),
+    );
+  }
+
+  Future<Map<String, dynamic>> fetchAnnotations(String docId) async =>
+      _asMap((await _get('/api/documents/${Uri.encodeComponent(docId)}/annotations')).data);
+
+  Future<void> saveAnnotation({
+    required String itemId,
+    required String docId,
+    required Map<String, dynamic> annotation,
+    String? expectedUpdatedAt,
+  }) async {
+    try {
+      final response = await _dio.post<dynamic>(
+        expectedUpdatedAt == null
+            ? '/api/documents/${Uri.encodeComponent(docId)}/annotations'
+            : '/api/items/${Uri.encodeComponent(itemId)}/annotations',
+        data: annotation,
+        options: _annotationWriteOptions(expectedUpdatedAt),
+      );
+      if (_asMap(response.data)['saved'] != true) {
+        throw ServerException('此标注已存在或无法保存');
+      }
+    } on DioException catch (error) {
+      throw _toServerException(error);
+    }
+  }
+
+  Future<void> deleteAnnotation({
+    required String itemId,
+    required String annotationId,
+    required String expectedUpdatedAt,
+  }) async {
+    try {
+      await _dio.delete<dynamic>(
+        '/api/items/${Uri.encodeComponent(itemId)}/annotations/${Uri.encodeComponent(annotationId)}',
+        options: _annotationWriteOptions(expectedUpdatedAt),
+      );
+    } on DioException catch (error) {
+      throw _toServerException(error);
+    }
+  }
+
+  Options? _annotationWriteOptions(String? updatedAt) =>
+      updatedAt == null
+          ? null
+          : Options(headers: {'if-match': jsonEncode(updatedAt)});
+
   Future<ReadingProgressSnapshot?> fetchReadingProgress(String itemId) async {
     final response = await _get('/api/items/${Uri.encodeComponent(itemId)}/reading-progress');
     final data = _asMap(response.data);
@@ -176,9 +241,13 @@ class ServerClient {
     }
   }
 
-  Future<Response<dynamic>> _get(String path, {Options? options}) async {
+  Future<Response<dynamic>> _get(
+    String path, {
+    Options? options,
+    Map<String, dynamic>? queryParameters,
+  }) async {
     try {
-      return await _dio.get<dynamic>(path, options: options);
+      return await _dio.get<dynamic>(path, options: options, queryParameters: queryParameters);
     } on DioException catch (error) {
       throw _toServerException(error);
     }
@@ -187,6 +256,9 @@ class ServerClient {
   ServerException _toServerException(DioException error) {
     final status = error.response?.statusCode;
     final data = error.response?.data;
+    if (status == 412 && data is Map && data['error'] == 'annotation_conflict') {
+      return ServerException('标注已被修改，请查看最新内容后重试', statusCode: status);
+    }
     if (status == 409 && data is Map && data['error'] == 'reading_progress_conflict') {
       return ReadingProgressConflictException(_parseProgress(data['currentProgress']));
     }

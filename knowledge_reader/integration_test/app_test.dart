@@ -1,8 +1,12 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:knowledge_reader/application/providers.dart';
+import 'package:knowledge_reader/data/local/library_store.dart';
 import 'package:knowledge_reader/main.dart';
 
 /// On-device end-to-end test: configures the server, syncs the catalog,
@@ -29,7 +33,9 @@ void main() {
     ),
   );
 
-  testWidgets('configures server, syncs and opens a document', (tester) async {
+  testWidgets('reads collection members, translations and shared annotations', (
+    tester,
+  ) async {
     var serverReady = true;
     try {
       await dio.get<Map<String, dynamic>>('/api/health');
@@ -43,26 +49,84 @@ void main() {
       return;
     }
 
-    // Arrange: a small parsed item so the download stays fast on the emulator.
-    final saved = await dio.post<Map<String, dynamic>>(
-      '/api/ingest/save',
-      data: {
-        'inputMode': 'browser_html',
-        'snapshot': {
-          'pageUrl': pageUrl,
-          'canonicalUrl': pageUrl,
-          'pageTitle': 'Android Smoke Article',
-          'title': 'Android Smoke Article',
-          'html': _fixtureHtml,
-          'capturedAt': DateTime.now().toUtc().toIso8601String(),
-          'meta': {'author': 'Emulator Writer'},
-        },
-      },
+    final workspace = await Directory.systemTemp.createTemp(
+      'reader-device-test-',
     );
-    final fixtureItemId = '${(saved.data?['status'] as Map?)?['itemId']}';
-
+    final store = await LibraryStore.open(
+      rootOverride: Directory('${workspace.path}/library'),
+      cacheOverride: Directory('${workspace.path}/cache'),
+    );
+    final fixtureIds = <String>[];
+    String? collectionId;
     try {
-      await tester.pumpWidget(const ProviderScope(child: KnowledgeReaderApp()));
+      final saved = <Map<String, dynamic>>[];
+      for (var index = 0; index < 2; index++) {
+        final url = '$pageUrl/$index';
+        final title = index == 0
+            ? 'Android Smoke Article'
+            : 'Android Smoke Followup';
+        final result = await dio.post<Map<String, dynamic>>(
+          '/api/collections/pages',
+          data: {
+            'inputMode': 'browser_html',
+            'snapshot': {
+              'pageUrl': url,
+              'canonicalUrl': url,
+              'pageTitle': title,
+              'title': title,
+              'html': _fixtureHtml
+                  .replaceAll('Android Smoke Article', title)
+                  .replaceAll(
+                    'offline reader smoke fixture',
+                    index == 0
+                        ? 'offline reader smoke fixture'
+                        : 'collection followup fixture',
+                  ),
+              'capturedAt': DateTime.now().toUtc().toIso8601String(),
+              'meta': {'author': 'Emulator Writer'},
+            },
+            'collection': {
+              'title': 'Android Smoke Collection',
+              'rootUrl': pageUrl,
+              'orderIndex': index,
+              'collectionId': ?collectionId,
+            },
+          },
+        );
+        final row = result.data!;
+        collectionId = (row['collection'] as Map)['collectionId'] as String;
+        fixtureIds.add((row['status'] as Map)['itemId'] as String);
+        saved.add(row);
+      }
+      final doc = saved.first['document'] as Map;
+      final docId = doc['doc_id'] as String;
+      final chapter = (doc['sections'] as List).cast<Map>().firstWhere(
+        (section) =>
+            (section['content'] as String?)?.contains(
+              'offline reader smoke fixture',
+            ) ==
+            true,
+      );
+      final sectionId = chapter['section_id'] as String;
+      await dio.put<dynamic>(
+        '/api/documents/${Uri.encodeComponent(docId)}/translations/units',
+        data: {
+          'target_lang': 'zh-CN',
+          'units': [
+            {
+              'section_ids': [sectionId],
+              'markdown': '这是 Android 阅读器的测试译文。',
+            },
+          ],
+        },
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [libraryStoreProvider.overrideWith((_) async => store)],
+          child: const KnowledgeReaderApp(),
+        ),
+      );
       await tester.pump(const Duration(seconds: 1));
 
       // Configure the server.
@@ -89,25 +153,105 @@ void main() {
         timeout: const Duration(seconds: 60),
       );
 
-      // Open the item: the reader downloads the package and renders it.
-      await tester.tap(find.text('Android Smoke Article').first);
-      await waitFor(
-        tester,
-        richTextContaining('offline reader smoke fixture'),
-        timeout: const Duration(seconds: 120),
+      // Open the first member through the collection and browse to the next.
+      await tester.tap(find.byTooltip('合集'));
+      await waitFor(tester, find.text('Android Smoke Collection'));
+      await tester.tap(find.text('Android Smoke Collection'));
+      final collectionArticle = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text('Android Smoke Article'),
       );
-
-      expect(find.text('Android Smoke Article'), findsWidgets);
-      expect(find.byIcon(Icons.arrow_back), findsNothing);
+      await waitFor(tester, collectionArticle);
+      await tester.tap(collectionArticle);
       final articleText = richTextContaining('offline reader smoke fixture');
+      await waitFor(tester, articleText, timeout: const Duration(seconds: 120));
+      expect(find.byIcon(Icons.arrow_back), findsNothing);
       await tester.tap(articleText.first);
       await waitFor(tester, find.byIcon(Icons.list_alt));
+
+      Future<void> openReaderMenu(String label) async {
+        await tester.tap(find.byTooltip('译文、合集与标注'));
+        await waitFor(tester, find.text(label));
+        await tester.tap(find.text(label).last);
+      }
+
+      await openReaderMenu('合集');
+      await waitFor(tester, find.text('下一篇'));
+      await tester.tap(find.text('下一篇'));
+      final followupText = richTextContaining('collection followup fixture');
+      await waitFor(
+        tester,
+        followupText,
+        timeout: const Duration(seconds: 120),
+      );
+      await tester.tap(followupText.first);
+      await waitFor(tester, find.byIcon(Icons.list_alt));
+      await openReaderMenu('合集');
+      await waitFor(tester, find.text('上一篇'));
+      await tester.tap(find.text('上一篇'));
+      await waitFor(tester, articleText);
+      await tester.tap(articleText.first);
+      await waitFor(tester, find.byIcon(Icons.list_alt));
+
+      await openReaderMenu('译文');
+      await waitFor(tester, find.text('简体中文'));
+      await tester.tap(find.text('简体中文'));
+      await waitFor(tester, richTextContaining('这是 Android 阅读器的测试译文。'));
+
+      // Long-press the source paragraph, then verify the shared mark on the server.
+      await tester.longPress(articleText.first);
+      await waitFor(tester, find.text('高亮'));
+      await tester.tap(find.text('高亮').first);
+      await waitFor(tester, find.text('已添加高亮'));
+      final markResponse = await dio.get<Map<String, dynamic>>(
+        '/api/documents/${Uri.encodeComponent(docId)}/annotations',
+      );
+      final mark = (markResponse.data!['annotations'] as List).single as Map;
+      expect(mark['type'], 'highlight');
+      expect(mark['section_id'], sectionId);
+      expect(mark['text_ref'], isNotEmpty);
+
+      final markMenu = find.byTooltip('标注操作');
+      await waitFor(tester, find.byIcon(Icons.edit_note));
+      await tester.tap(find.byIcon(Icons.edit_note).first);
+      await waitFor(tester, markMenu);
+      await tester.pumpAndSettle();
+      await tester.tap(markMenu);
+      await waitFor(tester, find.text('编辑'));
+      await tester.tap(find.text('编辑'));
+      await waitFor(tester, find.byType(TextField));
+      await tester.enterText(find.byType(TextField), '测试高亮备注');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存'));
+      await waitFor(
+        tester,
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.textContaining('测试高亮备注'),
+        ),
+      );
+      final edited = await dio.get<Map<String, dynamic>>(
+        '/api/documents/${Uri.encodeComponent(docId)}/annotations',
+      );
+      expect(
+        ((edited.data!['annotations'] as List).single as Map)['note'],
+        '测试高亮备注',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(markMenu);
+      await waitFor(tester, find.text('删除'));
+      await tester.tap(find.text('删除').last);
+      await waitFor(tester, find.text('删除这条标注？'));
+      await tester.tap(find.text('删除').last);
+      await waitFor(tester, find.textContaining('暂无标注'));
+      await tester.tap(find.byTooltip('关闭').last);
+      await tester.pumpAndSettle();
+
       await tester.drag(articleText.first, const Offset(0, -32));
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.arrow_back), findsNothing);
       await tester.tap(articleText.first);
       await waitFor(tester, find.byIcon(Icons.list_alt));
-      expect(find.byIcon(Icons.list_alt), findsOneWidget);
 
       // Open the app-bar window menu, create a list tab, then switch back to
       // the reader and swipe away the background list window.
@@ -146,14 +290,17 @@ void main() {
       await tester.tap(find.byIcon(Icons.arrow_back));
       await waitFor(tester, find.byIcon(Icons.settings_outlined));
     } finally {
-      if (fixtureItemId.isNotEmpty) {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await workspace.delete(recursive: true);
+      if (collectionId != null) {
         await dio.delete<void>(
-          '/api/items/${Uri.encodeComponent(fixtureItemId)}?mode=purge',
+          '/api/collections/${Uri.encodeComponent(collectionId)}',
         );
-      } else {
+      }
+      for (final id in fixtureIds) {
         await dio.delete<void>(
-          '/api/ingest',
-          queryParameters: {'url': pageUrl, 'mode': 'purge'},
+          '/api/items/${Uri.encodeComponent(id)}?mode=purge',
         );
       }
     }

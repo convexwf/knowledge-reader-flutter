@@ -37,7 +37,7 @@ flutter build apk --debug --dart-define=SERVER_BASE_URL=http://127.0.0.1:18765 -
 
 ## 2 产品约束（用户已明确，不要自行扩大范围）
 
-- 只做 reader。不做网页剪藏、不做 AI 摘要、不做注解（高亮/笔记/书签）——这是 v1 的非目标。
+- 只做 Reader。支持 `default` 分类、离线包阅读、译文、合集导航和标注。不做网页剪藏、AI 摘要、在线直读或搜索。
 - **不做增量同步**：目录同步固定为"全量快照 + `ETag`/`304`"，不要引入游标、`updatedSince`、删除墓碑。
 - **不使用 WebView**：正文必须原生渲染 `DocumentSection`。
 - 不使用 `flutter_markdown`（已 DISCONTINUED）。

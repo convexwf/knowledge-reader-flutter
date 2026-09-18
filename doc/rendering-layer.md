@@ -7,7 +7,7 @@
 | **文档标题** | 渲染层实现说明（Document sections 到原生 Flutter）              |
 | **文档版本** | v1.0                                                          |
 | **创建日期** | 2026-09-01                                                    |
-| **更新日期** | 2026-10-13                                                    |
+| **更新日期** | 2026-12-22                                                    |
 | **文档作者** | convexwf                                                      |
 | **文档类型** | 实现说明                                                      |
 | **参考资料** | `android-reader-design.md`、`knowledge-suite` 的 `reader-renderer.ts` 与 `parser.ts` |
@@ -60,14 +60,13 @@
 - 输入是文档 JSON 的 `sections` 数组与元信息，不是 HTML，也不是 Markdown 全文。
 - 输出是可以在 `SliverList` 中按需构建的 widget，每个 section 一个构建单元。
 - 内联标记的解析规则必须与服务端产出和 web 端渲染保持一致，规则以第 4 章为准。
-- 每个 section 保留可定位标识（`section_id` 或生成标识），供目录跳转、阅读进度与后续注解使用。
+- 每个 section 保留可定位标识（`section_id` 或生成标识），供目录跳转、阅读进度、译文与标注定位。
 
 ### 1.2 非目标
 
 - 不渲染原始 HTML 快照（`rawdoc` 与 `html` 字段不参与渲染）。
 - 不使用 WebView，也不嵌入浏览器渲染引擎。
 - 不把 `markdown` 端点返回的 Markdown 作为正文来源；Markdown 只用于复制与分享。
-- 不在 v1 支持注解高亮叠加（结构上通过 `section_id` 为后续版本留出定位能力即可）。
 
 ## 2 输入数据
 
@@ -454,6 +453,12 @@ Mermaid 只作为 `type=code` 的派生展示。服务端识别 `language` 去�
 Flutter Reader 不执行 Mermaid JavaScript，也不使用 WebView。它验证 `rendered_diagram` 的 renderer、版本、配置版本、源码 SHA-256 与 `.svg` asset ID，再从离线包本地读取当前主题的 SVG，由 `flutter_svg` 绘制。浅色与护眼主题选择 light SVG，深色主题选择 dark SVG。点击图表可放大并缩放；“Mermaid 源码”折叠项保留可选中的原始代码。
 
 字段无效、源码 hash 不匹配、资源不存在或 SVG 解码失败时，section 显示原始 Mermaid 代码。普通代码 section 始终沿用代码块渲染，不根据内容猜测 Mermaid。
+
+### 6.10 译文与标注
+
+译文使用 `blocks-v1`。完成或已过期且有内容的译文按 `partIndex` 排序，插在 `endSectionId` 对应正文之后；过期译文有状态提示。标题、段落、引用、题注、列表和表格复用原生正文组件。译文区域包含在原 section 的列表单元内，目录与进度仍以原文下标定位。
+
+共享标注按 `section_id` 归组。正文中的可匹配引文在相同文本单元内着色；每个有标注的 section 都提供标注详情入口。跨文本单元、引文无法匹配或锚点失效时，标注内容仍可在列表查看。
 
 ## 7 资源与链接
 

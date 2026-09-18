@@ -117,7 +117,7 @@ class _ReaderWorkspacePageState extends ConsumerState<ReaderWorkspacePage> {
       );
     }
     return ReaderPage(
-      key: ValueKey('reader-${tab.id}'),
+      key: ValueKey((tab.id, tab.item!.itemId, tab.contentHash)),
       tabId: tab.id,
       item: tab.item!,
       contentHash: tab.contentHash,

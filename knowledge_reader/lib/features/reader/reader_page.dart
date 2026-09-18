@@ -9,12 +9,16 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/theme.dart';
 import '../../application/providers.dart';
+import '../../application/reader_content_providers.dart';
 import '../../application/reader_tabs.dart';
 import '../../data/local/library_store.dart';
 import '../../data/remote/server_client.dart';
 import '../../domain/model/catalog.dart';
 import '../../domain/model/document.dart';
+import '../../domain/model/reader_content.dart';
+import '../collections/collection_browser.dart';
 import 'inline_text.dart';
+import 'reader_annotations.dart';
 import 'reader_outline_drawer.dart';
 import 'section_widgets.dart';
 
@@ -51,8 +55,10 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
   bool _hasUserInteractedWithPosition = false;
   bool _isShowingProgressConflict = false;
   bool _showReaderControls = false;
+  String? _translationLanguage;
   int? _tapPointer;
   Offset? _tapStartPosition;
+  Duration? _tapStartTime;
   bool _tapBecameScroll = false;
 
   @override
@@ -100,6 +106,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     if (_tapPointer != null) return;
     _tapPointer = event.pointer;
     _tapStartPosition = event.position;
+    _tapStartTime = event.timeStamp;
     _tapBecameScroll = false;
   }
 
@@ -114,7 +121,10 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
 
   void _handlePointerUp(PointerUpEvent event) {
     if (event.pointer != _tapPointer) return;
-    if (!_tapBecameScroll) {
+    final started = _tapStartTime;
+    if (!_tapBecameScroll &&
+        started != null &&
+        event.timeStamp - started < kLongPressTimeout) {
       _setReaderControlsVisible(!_showReaderControls);
     }
     _resetTapTracking();
@@ -127,6 +137,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
   void _resetTapTracking() {
     _tapPointer = null;
     _tapStartPosition = null;
+    _tapStartTime = null;
     _tapBecameScroll = false;
   }
 
@@ -296,6 +307,76 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     );
   }
 
+  void _showAnnotations(KnowledgeDocument document, {String? sectionId}) {
+    final visible =
+        _positionsListener.itemPositions.value
+            .map((position) => position.index - 1)
+            .where((index) => index >= 0 && index < document.sections.length)
+            .toList()
+          ..sort();
+    final section = document.sections.elementAtOrNull(visible.firstOrNull ?? 0);
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => FractionallySizedBox(
+        heightFactor: 0.85,
+        child: ReaderAnnotationsSheet(
+          itemId: widget.item.itemId,
+          docId: document.docId,
+          currentSectionId: sectionId ?? section?.sectionId,
+          focusSectionId: sectionId,
+          onJump: (id) {
+            if (!mounted) return;
+            _noteReaderPositionInteraction();
+            _scrollToSection(id);
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _chooseTranslation() async {
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: const Text('译文语言'),
+        children: [
+          for (final entry in const {
+            '': '仅显示原文',
+            'zh-CN': '简体中文',
+            'zh-TW': '繁體中文',
+            'en': 'English',
+            'ja': '日本語',
+          }.entries)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(dialogContext, entry.key),
+              child: Text(entry.value),
+            ),
+        ],
+      ),
+    );
+    if (mounted && result != null) {
+      setState(() => _translationLanguage = result.isEmpty ? null : result);
+    }
+  }
+
+  void _openReaderFeature(String feature, KnowledgeDocument document) {
+    switch (feature) {
+      case 'translations':
+        _chooseTranslation();
+      case 'collections':
+        browseCollections(
+          context,
+          ref,
+          tabId: widget.tabId,
+          currentItemId: widget.item.itemId,
+        );
+      case 'annotations':
+        _showAnnotations(document);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.listen<AsyncValue<ReaderState?>>(readerProvider, (previous, next) {
@@ -381,6 +462,17 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
                       onPressed: () =>
                           _scaffoldKey.currentState?.openEndDrawer(),
                     ),
+                  if (currentReaderState?.document case final document?)
+                    PopupMenuButton<String>(
+                      tooltip: '译文、合集与标注',
+                      onSelected: (feature) =>
+                          _openReaderFeature(feature, document),
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(value: 'translations', child: Text('译文')),
+                        PopupMenuItem(value: 'collections', child: Text('合集')),
+                        PopupMenuItem(value: 'annotations', child: Text('标注')),
+                      ],
+                    ),
                   if (widget.tabSwitcher != null) widget.tabSwitcher!,
                 ],
               )
@@ -431,6 +523,29 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
   ) {
     final document = state.document!;
     final resolver = _assetResolver(state);
+    final marksBySection = <String, List<ReaderAnnotation>>{};
+    final marks =
+        ref.watch(annotationsProvider(document.docId)).value ??
+        const <ReaderAnnotation>[];
+    for (final mark in marks) {
+      if (!mark.orphaned) (marksBySection[mark.sectionId] ??= []).add(mark);
+    }
+    final language = _translationLanguage;
+    final translationKey = language == null
+        ? null
+        : (docId: document.docId, language: language);
+    final translation = translationKey == null
+        ? null
+        : ref.watch(translationProvider(translationKey));
+    final byAnchor =
+        translation?.value?.byAnchor ?? const <String, List<TranslationPart>>{};
+    final translationVisible =
+        byAnchor.isNotEmpty &&
+        document.sections.indexed.any(
+          (entry) => byAnchor.containsKey(
+            ReaderTranslation.sectionKey(entry.$2, entry.$1),
+          ),
+        );
     final savedLocation = widget.initialLocation;
     final restoreIndex = _restoreLocationIndex(
       document,
@@ -438,34 +553,152 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
       savedLocation,
     );
 
-    return NotificationListener<ScrollNotification>(
-      onNotification: (notification) {
-        if (notification is UserScrollNotification &&
-            notification.direction != ScrollDirection.idle) {
-          _noteReaderPositionInteraction();
-          _setReaderControlsVisible(false);
-        }
-        return false;
-      },
-      child: ScrollablePositionedList.builder(
-        itemScrollController: _itemScrollController,
-        itemPositionsListener: _positionsListener,
-        initialScrollIndex: restoreIndex,
-        initialAlignment: savedLocation?.alignment ?? 0,
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 48),
-        itemCount: document.sections.length + 1,
-        itemBuilder: (context, index) {
-          if (index == 0) return _header(document, baseStyle, state);
-          return SectionView(
-            section: document.sections[index - 1],
-            baseStyle: baseStyle,
-            headingIndex: index,
-            onLinkTap: _openLink,
-            assetPathResolver: resolver,
-            darkDiagrams: preferences.theme == ReaderTheme.dark,
-          );
-        },
-      ),
+    return Column(
+      children: [
+        if (translationKey != null && !translationVisible)
+          ListTile(
+            dense: true,
+            title: Text(
+              translation!.isLoading
+                  ? '正在加载译文…'
+                  : translation.hasError
+                  ? '译文加载失败'
+                  : '暂无此语言的译文',
+              style: baseStyle.copyWith(fontSize: 13),
+            ),
+            trailing: translation.hasError
+                ? TextButton(
+                    onPressed: () =>
+                        ref.invalidate(translationProvider(translationKey)),
+                    child: const Text('重试'),
+                  )
+                : IconButton(
+                    tooltip: '关闭译文',
+                    onPressed: () =>
+                        setState(() => _translationLanguage = null),
+                    icon: const Icon(Icons.close),
+                  ),
+          ),
+        Expanded(
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (notification) {
+              if (notification is UserScrollNotification &&
+                  notification.direction != ScrollDirection.idle) {
+                _noteReaderPositionInteraction();
+                _setReaderControlsVisible(false);
+              }
+              return false;
+            },
+            child: ScrollablePositionedList.builder(
+              itemScrollController: _itemScrollController,
+              itemPositionsListener: _positionsListener,
+              initialScrollIndex: restoreIndex,
+              initialAlignment: savedLocation?.alignment ?? 0,
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 48),
+              itemCount: document.sections.length + 1,
+              itemBuilder: (context, index) {
+                if (index == 0) return _header(document, baseStyle, state);
+                final section = document.sections[index - 1];
+                final sectionId = section.sectionId;
+                final sectionMarks =
+                    marksBySection[sectionId] ?? const <ReaderAnnotation>[];
+                final source = SectionView(
+                  section: section,
+                  baseStyle: baseStyle,
+                  headingIndex: index,
+                  onLinkTap: _openLink,
+                  assetPathResolver: resolver,
+                  darkDiagrams: preferences.theme == ReaderTheme.dark,
+                );
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (sectionId == null)
+                      source
+                    else
+                      ReaderHighlights(
+                        quotes: sectionMarks
+                            .map((mark) => mark.quote)
+                            .nonNulls
+                            .toList(),
+                        child: AnnotationSelection(
+                          onMark: (type, quote) => createReaderAnnotation(
+                            this.context,
+                            ref,
+                            itemId: widget.item.itemId,
+                            docId: document.docId,
+                            sectionId: sectionId,
+                            type: type,
+                            quote: quote,
+                          ),
+                          child: source,
+                        ),
+                      ),
+                    if (sectionMarks.isNotEmpty)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: () =>
+                              _showAnnotations(document, sectionId: sectionId),
+                          icon: const Icon(Icons.edit_note),
+                          label: Text(
+                            sectionMarks
+                                .map((mark) => annotationLabel(mark.type))
+                                .toSet()
+                                .join(' · '),
+                          ),
+                        ),
+                      ),
+                    for (final part
+                        in byAnchor[ReaderTranslation.sectionKey(
+                              section,
+                              index - 1,
+                            )] ??
+                            const <TranslationPart>[])
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          border: Border(
+                            left: BorderSide(
+                              color: baseStyle.color!.withValues(alpha: 0.25),
+                              width: 2,
+                            ),
+                          ),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.only(
+                            left: 12,
+                            top: 6,
+                            bottom: 12,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                part.stale ? '译文 · 原文已更新' : '译文',
+                                style: baseStyle.copyWith(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              for (final block in part.blocks)
+                                SectionView(
+                                  section: block,
+                                  baseStyle: baseStyle,
+                                  headingIndex: index,
+                                  onLinkTap: _openLink,
+                                  assetPathResolver: resolver,
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ],
     );
   }
 

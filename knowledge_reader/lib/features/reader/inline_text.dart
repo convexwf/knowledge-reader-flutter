@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
@@ -8,6 +9,19 @@ import '../../domain/rule/inline_parser.dart';
 
 /// Resolves an `assets/<assetId>` reference to a local file path, if installed.
 typedef AssetPathResolver = String? Function(String assetId);
+
+/// Source quotes attached to the current section.
+class ReaderHighlights extends InheritedWidget {
+  const ReaderHighlights({super.key, required this.quotes, required super.child});
+
+  final List<String> quotes;
+
+  static List<String> of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ReaderHighlights>()?.quotes ?? const [];
+
+  @override
+  bool updateShouldNotify(ReaderHighlights oldWidget) => !listEquals(quotes, oldWidget.quotes);
+}
 
 /// Renders inline text using the token stream from the inline parser.
 class InlineText extends StatefulWidget {
@@ -70,14 +84,11 @@ class _InlineTextState extends State<InlineText> {
 
     void flushInlineTokens() {
       if (inlineTokens.isEmpty) return;
-      blocks.add(
-        Text.rich(
-          TextSpan(
-            style: widget.style,
-            children: inlineTokens.expand((token) => _spanFor(token, widget.style)).toList(growable: false),
-          ),
-        ),
+      final span = TextSpan(
+        style: widget.style,
+        children: inlineTokens.expand((token) => _spanFor(token, widget.style)).toList(growable: false),
       );
+      blocks.add(Text.rich(_highlight(span, ReaderHighlights.of(context))));
       inlineTokens.clear();
     }
 
@@ -98,6 +109,53 @@ class _InlineTextState extends State<InlineText> {
       mainAxisSize: MainAxisSize.min,
       children: blocks,
     );
+  }
+
+  TextSpan _highlight(TextSpan span, List<String> quotes) {
+    if (quotes.isEmpty) return span;
+    final text = span.toPlainText(includeSemanticsLabels: false);
+    final ranges = <TextRange>[];
+    for (final quote in quotes.where((quote) => quote.isNotEmpty)) {
+      final start = text.indexOf(quote);
+      if (start >= 0) ranges.add(TextRange(start: start, end: start + quote.length));
+    }
+    if (ranges.isEmpty) return span;
+
+    final darkText = widget.style.color == null || widget.style.color!.computeLuminance() < 0.5;
+    final background = darkText ? const Color(0xFFFFE49A) : const Color(0xFF66501E);
+    var offset = 0;
+
+    InlineSpan mark(InlineSpan node) {
+      if (node is! TextSpan) {
+        offset += node.toPlainText(includeSemanticsLabels: false).length;
+        return node;
+      }
+      final value = node.text ?? '';
+      final start = offset;
+      offset += value.length;
+      final bounds = <int>{start, offset};
+      for (final range in ranges) {
+        if (range.start < offset && range.end > start) {
+          bounds.add(range.start.clamp(start, offset));
+          bounds.add(range.end.clamp(start, offset));
+        }
+      }
+      final cuts = bounds.toList()..sort();
+      final children = <InlineSpan>[
+        for (var i = 0; i + 1 < cuts.length; i++)
+          TextSpan(
+            text: value.substring(cuts[i] - start, cuts[i + 1] - start),
+            recognizer: node.recognizer,
+            style: ranges.any((range) => range.start <= cuts[i] && cuts[i] < range.end)
+                ? TextStyle(backgroundColor: background)
+                : null,
+          ),
+        ...?node.children?.map(mark),
+      ];
+      return TextSpan(style: node.style, recognizer: node.recognizer, children: children);
+    }
+
+    return mark(span) as TextSpan;
   }
 
   Widget _displayMath(String expression) => Padding(

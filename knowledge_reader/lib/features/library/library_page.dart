@@ -8,6 +8,7 @@ import '../../application/reader_tabs.dart';
 import '../../data/local/library_store.dart';
 import '../../data/remote/server_client.dart';
 import '../../domain/model/catalog.dart';
+import '../collections/collection_browser.dart';
 
 /// How a catalog entry relates to what is stored on this device.
 enum LocalContentState { notDownloaded, upToDate, needsUpdate }
@@ -47,6 +48,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       appBar: AppBar(
         title: const Text('知识库'),
         actions: [
+          IconButton(
+            tooltip: '合集',
+            icon: const Icon(Icons.collections_bookmark_outlined),
+            onPressed: () => browseCollections(context, ref, tabId: widget.tabId),
+          ),
           IconButton(
             tooltip: '同步目录',
             icon: isSyncing

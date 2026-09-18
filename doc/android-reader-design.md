@@ -7,7 +7,7 @@
 | **文档标题** | Knowledge Reader Android 客户端技术方案                                     |
 | **文档版本** | v1.0                                                                        |
 | **创建日期** | 2026-09-01                                                                  |
-| **更新日期** | 2026-10-14                                                                  |
+| **更新日期** | 2026-12-22                                                                  |
 | **文档作者** | convexwf                                                                    |
 | **文档类型** | 技术设计                                                                    |
 | **参考资料** | `rendering-layer.md`、`knowledge-suite` 仓库的 `knowledge-ingest-server` 源码 |
@@ -73,8 +73,7 @@ Knowledge Reader 是 `knowledge-suite` 的 Android 阅读客户端。它把服�
 
 - 不做网页剪藏（clipper）：`/api/ingest/*`、`/api/batch/*`、`/api/import/*` 等写入端点不在客户端调用范围内。
 - 不做 AI 摘要：`/api/tasks/:taskId` 系列不接入。
-- 不做注解：高亮、笔记、书签、标签的读写不接入。
-- 不做离线全文检索：v1 的搜索只走在线 `/api/search`。
+- 正文通过离线包打开。客户端只访问 `default` 分类，不提供分类切换、在线直读或搜索。
 - 不做增量同步：目录同步只采用全量快照加 `ETag`，不引入游标、变更时间参数与删除墓碑，理由见第 6.4 节。
 - iOS、桌面端不作为 v1 交付目标。代码保持平台无关，但不为其做构建验证。
 
@@ -94,20 +93,15 @@ Knowledge Reader 是 `knowledge-suite` 的 Android 阅读客户端。它把服�
 
 ### 2.2 服务端 API 现状
 
-客户端使用的读侧端点：
-
-| 端点                                                   | 用途                       | v1 依赖方式            |
-| ------------------------------------------------------ | -------------------------- | ---------------------- |
-| `GET /api/health`                                      | 连通性与版本探测（免鉴权）  | 配置校验               |
-| `GET /api/items?sourceType=&limit=`                    | item 列表，`limit` 上限 500 | 在线兜底与首次探索     |
-| `GET /api/items/:itemId`                               | item + document + rawdoc    | 在线直读兜底           |
-| `GET /api/documents/:docId`                            | 文档 JSON（sections）       | 在线直读兜底           |
-| `GET /api/documents/:docId/markdown`                   | Markdown（复制/分享）       | 分享功能               |
-| `GET /api/assets/:assetId`                             | 图片字节                    | 未下载资源时的在线兜底 |
-| `GET /api/items/:itemId/github-asset/:assetRef`         | 私有仓库图片代理            | 在线兜底               |
-| `GET /api/collections`                                 | 集合列表（批量抓取的文档集） | 后续版本               |
-| `GET /api/collections/:collectionId`                   | 集合详情（含 `orderIndex`）  | 后续版本               |
-| `GET /api/collections/:collectionId/navigation?itemId=` | 集合内上一项/下一项          | 后续版本               |
+| 端点 | 用途 |
+| --- | --- |
+| `GET /api/health` | 连通性与版本探测（免鉴权） |
+| `GET /api/sync/collections` | 获取合集与有序成员。客户端用目录快照中的条目显示标题和下载内容 |
+| `GET /api/documents/:docId/translations?target_lang=` | 获取指定文档版本的译文，支持 ETag/304 |
+| `GET /api/documents/:docId/annotations` | 获取当前文档版本的共享标注 |
+| `POST /api/documents/:docId/annotations` | 创建高亮、笔记、待办或书签 |
+| `POST /api/items/:itemId/annotations` | 带 `If-Match` 修改标注 |
+| `DELETE /api/items/:itemId/annotations/:annotationId` | 带 `If-Match` 删除标注 |
 
 集合（collection）与书籍是两个不同概念，阅读器需要分别处理：
 
@@ -116,8 +110,7 @@ Knowledge Reader 是 `knowledge-suite` 的 Android 阅读客户端。它把服�
 | 集合     | 批量抓取任务（`POST /api/batch/jobs`）把一批同源页面组成一个集合 | 集合内按 `orderIndex` 排序，`depth` 表示抓取深度 |
 | EPUB 书籍 | `POST /api/import/epub` 导入一本 EPUB 生成一个 item 与一个 document | 书内按 `sections` 中的 heading 顺序，属于文档内导航 |
 
-EPUB 不会形成集合：一整本书是一个 item，章节是同一文档中的 section。因此书内翻章靠文档内章节导航，集合导航只用于批量抓取产生的文档集。
-| `GET /api/search?q=`                                   | 在线全文检索                | 在线搜索               |
+EPUB 不会形成集合：一整本书是一个 item，章节是同一文档中的 section。因此书内翻章靠文档内章节导航，合集导航以服务端的成员关系为准。
 
 客户端需要的同步端点（见第 6 章）：
 
@@ -271,9 +264,9 @@ knowledge-reader-flutter/
 | `KnowledgeDocument` | 文档主体：meta 与 sections                                   |
 | `DocumentSection`   | 内容块：heading/paragraph/blockquote/list/table/code/figure   |
 | `ItemPackage`       | 本地离线包描述：contentHash、文件清单、解压目录               |
-| `CollectionSummary` | 集合摘要（批量抓取的文档集），后续版本使用                     |
+| `ReaderCollection` | 合集摘要和有序成员，按成员 itemId 关联目录条目 |
 
-模型来源有两个：在线拉取的 JSON（`/api/items/:itemId`、`/api/documents/:docId`）与离线包内的 `document.json`。二者结构相同，客户端只实现一套解析路径，不允许出现在线模型与离线模型两套字段。
+正文由离线包内的 `document.json` 提供。合集、译文与标注各自读取服务端快照，并与本地正文关联。
 
 ## 5 本地存储
 
@@ -288,6 +281,7 @@ knowledge-reader-flutter/
 ├── library.json                  # 已下载 item 与版本指针（可重建）
 ├── progress.json                 # 阅读进度（丢失可接受）
 ├── reader-tabs.json              # 最多 5 个标签页、当前标签、阅读版本与位置
+├── reader-cache/<server>/        # 合集快照、按文档和语言保存的译文、按文档保存的标注
 └── items/
     └── <itemId>/
         ├── <contentHash>/        # 解压后的不可变内容目录
@@ -566,7 +560,7 @@ flowchart TD
 | 下载     | `dio.download` 写临时文件，回调进度更新到状态层                                        |
 | 版本探测 | 配置校验时调用 `/api/health`，读取 `version` 与 `limits`，用于提示服务端能力             |
 
-服务器配置（`baseUrl` + `token`）存在 `flutter_secure_storage` 中，首次启动进入设置页填写。校验流程为：`/api/health` 探活，然后 `GET /api/items?limit=1` 验证 token。
+服务器配置（`baseUrl` + `token`）存在 `flutter_secure_storage` 中，首次启动进入设置页填写。校验流程为：`/api/health` 探活，然后 `GET /api/sync/catalog` 验证 token。
 
 ## 9 状态管理与界面
 
@@ -613,13 +607,16 @@ flowchart TD
 - 顶部：同步按钮；目录同步失败时显示感叹号图标与“离线”，不隐藏缓存列表。
 - 列表项：标题、来源类型标识、更新时间、本机缓存状态（未下载/本机已缓存/需更新）、占用大小。
 - 点击已缓存 item 立即进入该标签的 Reader；点击未缓存或需更新 item 时留在列表显示下载和安装进度，只有安装成功后才进入 Reader，失败保留列表并提供重试。
-- v1 支持按更新时间排序；本地不做过滤，检索走在线 `/api/search`。
+- 合集入口按服务端成员顺序展示文章。点击文章走同一离线包打开流程；离线时可从上次成功读取的合集打开已下载文章。
 
 阅读器标签：
 
 - 正文：按 section 顺序渲染，实现见 `rendering-layer.md`。
 - 目录：右侧抽屉按 `outline.json` 中标题的 level 构建树，初始全部展开；有子标题的节点可单独展开/收起，也可一键全部展开/收起。点击可用标题跳到对应 section；target 在当前文档中不存在时显示为禁用状态。
-- 顶栏：返回列表、标题、目录按钮、字号与主题快捷入口；系统返回键也回到同标签的库列表。
+- 顶栏提供返回列表、目录、字号、主题及更多菜单。更多菜单中可以选译文语言、查看本文所属合集、跳到合集的上一篇或下一篇，或打开标注列表。
+- 译文成功获取后按文档版本和语言缓存，断网时可再次打开。缓存有 ETag 时做条件请求。
+- 长按正文选区可添加高亮、笔记或待办。标注列表支持跳转、编辑、删除、完成或重开待办，并可在当前段落添加笔记、待办或书签。失效锚点只在列表显示。
+- 成功拉取的标注可离线查看。写入需要联网，编辑或删除携带服务端最近的 `updated_at`，服务端返回 412 时刷新列表。
 - 标签切换后恢复该 Reader 的最近可见 section 与屏幕对齐位置。
 
 设置（`/settings`）：
@@ -720,7 +717,7 @@ flowchart TD
 | 里程碑 | 内容                                                        | 验收标准                                                     |
 | ------ | ----------------------------------------------------------- | ------------------------------------------------------------ |
 | M0     | 渲染闭环：用本地 `document.json` 渲染正文与目录              | 7 种 block 全部正确渲染；golden 通过                          |
-| M1     | 服务器配置、在线目录、在线阅读                                | 配置后能看到列表并打开文档；401 与离线场景有明确提示           |
+| M1     | 服务器配置、在线目录、下载后阅读                                | 配置后能看到列表并打开文档；401 与离线场景有明确提示           |
 | M2     | 离线包：服务端端点加客户端下载、校验、解压、原子替换           | 断网后仍可打开已下载文档；中断下载不破坏已有内容；hash 校验生效 |
 | M3     | 阅读进度、目录跳转、书籍内章节导航                              | 冷启动恢复进度；目录跳转准确；书籍可按章节顺序阅读              |
 | M4     | 打磨：主题、字号、行距、图片缓存、错误页                       | 设置项生效并持久化；异常场景均有可操作提示                     |
