@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../domain/model/document.dart';
 import '../../domain/rule/heading_tree.dart';
@@ -15,6 +16,7 @@ class SectionView extends StatelessWidget {
     required this.headingIndex,
     this.onLinkTap,
     this.assetPathResolver,
+    this.darkDiagrams = false,
   });
 
   final DocumentSection section;
@@ -22,6 +24,7 @@ class SectionView extends StatelessWidget {
   final int headingIndex;
   final void Function(String href)? onLinkTap;
   final AssetPathResolver? assetPathResolver;
+  final bool darkDiagrams;
 
   @override
   Widget build(BuildContext context) {
@@ -89,12 +92,18 @@ class SectionView extends StatelessWidget {
       padding: const EdgeInsets.only(left: 12),
       decoration: BoxDecoration(
         border: Border(
-          left: BorderSide(color: baseStyle.color!.withValues(alpha: 0.35), width: 3),
+          left: BorderSide(
+            color: baseStyle.color!.withValues(alpha: 0.35),
+            width: 3,
+          ),
         ),
       ),
       child: InlineText(
         text: section.content ?? '',
-        style: baseStyle.copyWith(fontStyle: FontStyle.italic, color: baseStyle.color?.withValues(alpha: 0.85)),
+        style: baseStyle.copyWith(
+          fontStyle: FontStyle.italic,
+          color: baseStyle.color?.withValues(alpha: 0.85),
+        ),
         onLinkTap: onLinkTap,
         assetPathResolver: assetPathResolver,
       ),
@@ -113,21 +122,23 @@ class SectionView extends StatelessWidget {
 
   List<Widget> _listItems(List<SectionListItem> items, int depth) {
     final indent = depth.clamp(0, 5) * 18.0;
-    return items.map((item) {
-      return Padding(
-        padding: EdgeInsets.only(left: indent, top: 2, bottom: 2),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(right: 8, top: 1),
-              child: Text(depth == 0 ? '•' : '◦', style: baseStyle),
+    return items
+        .map((item) {
+          return Padding(
+            padding: EdgeInsets.only(left: indent, top: 2, bottom: 2),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 8, top: 1),
+                  child: Text(depth == 0 ? '•' : '◦', style: baseStyle),
+                ),
+                Expanded(child: _listItemText(item)),
+              ],
             ),
-            Expanded(child: _listItemText(item)),
-          ],
-        ),
-      );
-    }).toList(growable: false);
+          );
+        })
+        .toList(growable: false);
   }
 
   Widget _listItemText(SectionListItem item) {
@@ -142,7 +153,10 @@ class SectionView extends StatelessWidget {
     if (item.children.isNotEmpty) {
       children.addAll(_listItems(item.children, _childDepth(item)));
     }
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: children);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: children,
+    );
   }
 
   int _childDepth(SectionListItem item) => item.children.isEmpty ? 0 : 1;
@@ -150,13 +164,18 @@ class SectionView extends StatelessWidget {
   Widget _table(BuildContext context) {
     final rows = section.rows;
     if (rows.isEmpty) return _paragraph();
-    final divider = TableBorder.all(color: baseStyle.color!.withValues(alpha: 0.18), width: 0.6);
+    final divider = TableBorder.all(
+      color: baseStyle.color!.withValues(alpha: 0.18),
+      width: 0.6,
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: ConstrainedBox(
-          constraints: BoxConstraints(minWidth: MediaQuery.sizeOf(context).width - 48),
+          constraints: BoxConstraints(
+            minWidth: MediaQuery.sizeOf(context).width - 48,
+          ),
           child: Table(
             border: divider,
             defaultColumnWidth: const IntrinsicColumnWidth(),
@@ -164,16 +183,23 @@ class SectionView extends StatelessWidget {
               for (var rowIndex = 0; rowIndex < rows.length; rowIndex += 1)
                 TableRow(
                   decoration: rowIndex == 0
-                      ? BoxDecoration(color: baseStyle.color!.withValues(alpha: 0.05))
+                      ? BoxDecoration(
+                          color: baseStyle.color!.withValues(alpha: 0.05),
+                        )
                       : null,
                   children: [
                     for (final cell in rows[rowIndex])
                       Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
                         child: InlineText(
                           text: cell,
                           style: baseStyle.copyWith(
-                            fontWeight: rowIndex == 0 ? FontWeight.w600 : FontWeight.w400,
+                            fontWeight: rowIndex == 0
+                                ? FontWeight.w600
+                                : FontWeight.w400,
                           ),
                           onLinkTap: onLinkTap,
                           assetPathResolver: assetPathResolver,
@@ -189,6 +215,62 @@ class SectionView extends StatelessWidget {
   }
 
   Widget _code(BuildContext context) {
+    final diagram = section.renderedDiagram;
+    if (diagram == null || !diagram.matchesSection(section)) {
+      return _codeSourceBlock();
+    }
+    final assetId = darkDiagrams ? diagram.darkAssetId : diagram.lightAssetId;
+    final localPath = assetPathResolver?.call(assetId);
+    if (localPath == null) return _codeSourceBlock();
+    final file = File(localPath);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          GestureDetector(
+            onTap: () => _showDiagram(context, file),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: baseStyle.color!.withValues(alpha: 0.04),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: SvgPicture.file(
+                  file,
+                  fit: BoxFit.contain,
+                  semanticsLabel: 'Mermaid diagram',
+                  errorBuilder: (context, error, stackTrace) =>
+                      _codeSourceBlock(),
+                ),
+              ),
+            ),
+          ),
+          Theme(
+            data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+            child: ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              dense: true,
+              title: Text(
+                'Mermaid 源码',
+                style: baseStyle.copyWith(fontSize: 13),
+              ),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: _codeSourceBlock(),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _codeSourceBlock() {
     final language = section.language;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
@@ -204,14 +286,59 @@ class SectionView extends StatelessWidget {
             if (language != null && language.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(left: 12, top: 8),
-                child: Text(language, style: baseStyle.copyWith(fontSize: 11, color: baseStyle.color!.withValues(alpha: 0.6))),
+                child: Text(
+                  language,
+                  style: baseStyle.copyWith(
+                    fontSize: 11,
+                    color: baseStyle.color!.withValues(alpha: 0.6),
+                  ),
+                ),
               ),
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.all(12),
               child: SelectableText(
                 section.content ?? '',
-                style: baseStyle.copyWith(fontFamily: 'monospace', fontSize: (baseStyle.fontSize ?? 16) * 0.92),
+                style: baseStyle.copyWith(
+                  fontFamily: 'monospace',
+                  fontSize: (baseStyle.fontSize ?? 16) * 0.92,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showDiagram(BuildContext context, File file) async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        insetPadding: const EdgeInsets.all(16),
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: InteractiveViewer(
+                minScale: 0.7,
+                maxScale: 6,
+                child: Center(
+                  child: SvgPicture.file(
+                    file,
+                    fit: BoxFit.contain,
+                    errorBuilder: (context, error, stackTrace) =>
+                        _codeSourceBlock(),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              right: 0,
+              top: 0,
+              child: IconButton(
+                tooltip: '关闭',
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                icon: const Icon(Icons.close),
               ),
             ),
           ],
@@ -228,7 +355,8 @@ class SectionView extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           for (final asset in assets) _figureImage(context, asset),
-          if (section.content != null && section.content!.trim().isNotEmpty) _paragraph(),
+          if (section.content != null && section.content!.trim().isNotEmpty)
+            _paragraph(),
         ],
       ),
     );
@@ -256,7 +384,10 @@ class SectionView extends StatelessWidget {
             padding: const EdgeInsets.only(top: 6, bottom: 4),
             child: InlineText(
               text: caption,
-              style: baseStyle.copyWith(fontSize: (baseStyle.fontSize ?? 16) * 0.86, color: baseStyle.color!.withValues(alpha: 0.7)),
+              style: baseStyle.copyWith(
+                fontSize: (baseStyle.fontSize ?? 16) * 0.86,
+                color: baseStyle.color!.withValues(alpha: 0.7),
+              ),
               assetPathResolver: assetPathResolver,
               onLinkTap: onLinkTap,
             ),
@@ -266,19 +397,19 @@ class SectionView extends StatelessWidget {
   }
 
   Widget _missingImage(String caption) => Container(
-        height: 120,
-        width: double.infinity,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: baseStyle.color!.withValues(alpha: 0.05),
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Text(
-          caption.isEmpty ? '图片未离线' : caption,
-          style: baseStyle.copyWith(color: baseStyle.color!.withValues(alpha: 0.6)),
-          textAlign: TextAlign.center,
-        ),
-      );
+    height: 120,
+    width: double.infinity,
+    alignment: Alignment.center,
+    decoration: BoxDecoration(
+      color: baseStyle.color!.withValues(alpha: 0.05),
+      borderRadius: BorderRadius.circular(6),
+    ),
+    child: Text(
+      caption.isEmpty ? '图片未离线' : caption,
+      style: baseStyle.copyWith(color: baseStyle.color!.withValues(alpha: 0.6)),
+      textAlign: TextAlign.center,
+    ),
+  );
 }
 
 /// Heading label helper shared with the outline drawer.

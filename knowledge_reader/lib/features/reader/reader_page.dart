@@ -462,6 +462,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
             headingIndex: index,
             onLinkTap: _openLink,
             assetPathResolver: resolver,
+            darkDiagrams: preferences.theme == ReaderTheme.dark,
           );
         },
       ),

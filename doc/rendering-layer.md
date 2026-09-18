@@ -44,6 +44,7 @@
   - [6.6 code](#66-code)
   - [6.7 figure 与资源](#67-figure-与资源)
   - [6.8 未知类型降级](#68-未知类型降级)
+  - [6.9 Mermaid 图表](#69-mermaid-图表)
 - [7 资源与链接](#7-资源与链接)
 - [8 性能](#8-性能)
 - [9 测试](#9-测试)
@@ -443,6 +444,16 @@ String slugify(String text, int index) {
 ### 6.8 未知类型降级
 
 遇到未知 `type`，按段落渲染其 `content`；`content` 也为空时跳过该 section，并记录一次诊断，保证文档其余部分正常显示。
+
+### 6.9 Mermaid 图表
+
+Mermaid 只作为 `type=code` 的派生展示。服务端识别 `language` 去除首尾空白并转小写后等于 `mermaid` 的 section，生成浅色和深色 SVG，并把资源 ID 写入可选的 `rendered_diagram` 字段。源码仍保存在原 `content` 中，section 顺序、`section_id`、目录和阅读进度不变。
+
+服务端保存 SVG 前会把样式转换为呈现属性，并将 Mermaid 箭头 marker 展开为静态矢量图形，确保离线 SVG 渲染不依赖 CSS marker 支持。无法安全规范化的图表保留原始 Mermaid 源码供 Reader 降级显示。
+
+Flutter Reader 不执行 Mermaid JavaScript，也不使用 WebView。它验证 `rendered_diagram` 的 renderer、版本、配置版本、源码 SHA-256 与 `.svg` asset ID，再从离线包本地读取当前主题的 SVG，由 `flutter_svg` 绘制。浅色与护眼主题选择 light SVG，深色主题选择 dark SVG。点击图表可放大并缩放；“Mermaid 源码”折叠项保留可选中的原始代码。
+
+字段无效、源码 hash 不匹配、资源不存在或 SVG 解码失败时，section 显示原始 Mermaid 代码。普通代码 section 始终沿用代码块渲染，不根据内容猜测 Mermaid。
 
 ## 7 资源与链接
 

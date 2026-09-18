@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+
 /// Domain models mirroring the server document schema.
 ///
 /// Field names follow the wire format (snake_case) so the mapping layer stays
@@ -29,7 +33,11 @@ class KnowledgeDocument {
 
 /// Manually maintained outline shipped in the v2 offline package.
 class DocumentOutline {
-  const DocumentOutline({required this.formatVersion, required this.docId, required this.entries});
+  const DocumentOutline({
+    required this.formatVersion,
+    required this.docId,
+    required this.entries,
+  });
 
   final int formatVersion;
   final String docId;
@@ -48,19 +56,33 @@ class DocumentOutline {
       final title = entry['title'];
       final level = entry['level'];
       final target = entry['target'];
-      if (title is! String || title.trim().isEmpty ||
-          level is! int || level < 1 || level > 6 ||
-          target is! String || target.trim().isEmpty) {
+      if (title is! String ||
+          title.trim().isEmpty ||
+          level is! int ||
+          level < 1 ||
+          level > 6 ||
+          target is! String ||
+          target.trim().isEmpty) {
         throw const FormatException('outline.json contains an invalid entry');
       }
-      entries.add(DocumentOutlineEntry(title: title, level: level, target: target));
+      entries.add(
+        DocumentOutlineEntry(title: title, level: level, target: target),
+      );
     }
-    return DocumentOutline(formatVersion: formatVersion, docId: docId, entries: entries);
+    return DocumentOutline(
+      formatVersion: formatVersion,
+      docId: docId,
+      entries: entries,
+    );
   }
 }
 
 class DocumentOutlineEntry {
-  const DocumentOutlineEntry({required this.title, required this.level, required this.target});
+  const DocumentOutlineEntry({
+    required this.title,
+    required this.level,
+    required this.target,
+  });
 
   final String title;
   final int level;
@@ -92,7 +114,9 @@ class DocumentMeta {
       title: (json['title'] ?? '') as String,
       pageTitle: json['page_title'] as String?,
       sourceUrl: source['url'] as String?,
-      authors: ((json['authors'] ?? const []) as List<dynamic>).whereType<String>().toList(growable: false),
+      authors: ((json['authors'] ?? const []) as List<dynamic>)
+          .whereType<String>()
+          .toList(growable: false),
       language: json['language'] as String?,
       sectionCount: json['section_count'] as int?,
       assetCount: json['asset_count'] as int?,
@@ -132,6 +156,7 @@ class DocumentSection {
     this.items = const [],
     this.rows = const [],
     this.assets = const [],
+    this.renderedDiagram,
   });
 
   final String type;
@@ -143,6 +168,7 @@ class DocumentSection {
   final List<SectionListItem> items;
   final List<List<String>> rows;
   final List<SectionAsset> assets;
+  final RenderedDiagram? renderedDiagram;
 
   factory DocumentSection.fromJson(Map<String, dynamic> json) {
     final rawItems = (json['items'] ?? const []) as List<dynamic>;
@@ -157,13 +183,80 @@ class DocumentSection {
       items: rawItems.map(SectionListItem.fromJson).toList(growable: false),
       rows: rawRows
           .whereType<List<dynamic>>()
-          .map((row) => row.map((cell) => '${cell ?? ''}').toList(growable: false))
+          .map(
+            (row) => row.map((cell) => '${cell ?? ''}').toList(growable: false),
+          )
           .toList(growable: false),
       assets: ((json['assets'] ?? const []) as List<dynamic>)
           .whereType<Map<String, dynamic>>()
           .map(SectionAsset.fromJson)
           .toList(growable: false),
+      renderedDiagram: RenderedDiagram.tryParse(json['rendered_diagram']),
     );
+  }
+}
+
+class RenderedDiagram {
+  const RenderedDiagram({
+    required this.renderer,
+    required this.rendererVersion,
+    required this.renderConfigVersion,
+    required this.sourceHash,
+    required this.lightAssetId,
+    required this.darkAssetId,
+  });
+
+  final String renderer;
+  final String rendererVersion;
+  final int renderConfigVersion;
+  final String sourceHash;
+  final String lightAssetId;
+  final String darkAssetId;
+
+  static RenderedDiagram? tryParse(dynamic value) {
+    if (value is! Map) return null;
+    final json = _stringMap(value);
+    final renderer = json['renderer'];
+    final rendererVersion = json['renderer_version'];
+    final configVersion = json['render_config_version'];
+    final sourceHash = json['source_hash'];
+    final lightAssetId = json['light_asset_id'];
+    final darkAssetId = json['dark_asset_id'];
+    if (renderer != 'mermaid' ||
+        rendererVersion is! String ||
+        rendererVersion.isEmpty ||
+        configVersion is! int ||
+        configVersion < 1 ||
+        sourceHash is! String ||
+        !RegExp(r'^[a-f0-9]{64}$').hasMatch(sourceHash) ||
+        lightAssetId is! String ||
+        !RegExp(r'^[a-f0-9]{16}\.svg$').hasMatch(lightAssetId) ||
+        darkAssetId is! String ||
+        !RegExp(r'^[a-f0-9]{16}\.svg$').hasMatch(darkAssetId)) {
+      return null;
+    }
+    return RenderedDiagram(
+      renderer: renderer,
+      rendererVersion: rendererVersion,
+      renderConfigVersion: configVersion,
+      sourceHash: sourceHash,
+      lightAssetId: lightAssetId,
+      darkAssetId: darkAssetId,
+    );
+  }
+
+  bool matchesSection(DocumentSection section) {
+    if (renderer != 'mermaid' ||
+        rendererVersion != '12.2.0' ||
+        renderConfigVersion != 1 ||
+        section.type != SectionType.code ||
+        section.language?.trim().toLowerCase() != 'mermaid') {
+      return false;
+    }
+    final source = (section.content ?? '')
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n');
+    return sha256.convert(utf8.encode(source)).toString() == sourceHash;
   }
 }
 
@@ -190,7 +283,13 @@ class SectionListItem {
 }
 
 class SectionAsset {
-  const SectionAsset({this.assetId, this.path, this.sourceUrl, this.alt, this.caption});
+  const SectionAsset({
+    this.assetId,
+    this.path,
+    this.sourceUrl,
+    this.alt,
+    this.caption,
+  });
 
   final String? assetId;
   final String? path;
