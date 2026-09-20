@@ -15,16 +15,21 @@ extension ReaderThemeX on ReaderTheme {
   Color get background => switch (this) {
         ReaderTheme.light => const Color(0xFFFDFDFD),
         ReaderTheme.dark => const Color(0xFF14161A),
-        ReaderTheme.sepia => const Color(0xFFF6EEDC),
+        ReaderTheme.sepia => const Color(0xFFEEE2CB),
       };
 
   Color get foreground => switch (this) {
         ReaderTheme.light => const Color(0xFF1B1D21),
         ReaderTheme.dark => const Color(0xFFE6E8EB),
-        ReaderTheme.sepia => const Color(0xFF453A2A),
+        ReaderTheme.sepia => const Color(0xFF4D4034),
       };
 
-  Color get muted => foreground.withValues(alpha: 0.62);
+  Color get muted => this == ReaderTheme.sepia
+      ? const Color(0xFF635341)
+      : foreground.withValues(alpha: 0.62);
+
+  Color? get annotationBackground =>
+      this == ReaderTheme.sepia ? const Color(0xFFD9C28B) : null;
 
   Color get divider => foreground.withValues(alpha: 0.12);
 }
@@ -65,13 +70,34 @@ class ReaderPreferences {
 }
 
 ThemeData buildAppTheme(ReaderTheme theme) {
+  final isSepia = theme == ReaderTheme.sepia;
   final scheme = ColorScheme.fromSeed(
-    seedColor: const Color(0xFF2F6FEB),
+    seedColor: isSepia ? const Color(0xFF785837) : const Color(0xFF2F6FEB),
     brightness: theme.brightness,
   );
+  final colors = isSepia
+      ? scheme.copyWith(
+          surface: theme.background,
+          surfaceBright: const Color(0xFFF3E8D3),
+          surfaceDim: const Color(0xFFE3D5BC),
+          surfaceContainerLowest: const Color(0xFFF3E8D3),
+          surfaceContainerLow: const Color(0xFFEBDEC6),
+          surfaceContainer: const Color(0xFFE8DBC2),
+          surfaceContainerHigh: const Color(0xFFE5D7BE),
+          surfaceContainerHighest: const Color(0xFFE1D2B8),
+          onSurface: theme.foreground,
+          onSurfaceVariant: theme.muted,
+        )
+      : scheme;
   return ThemeData(
     useMaterial3: true,
-    colorScheme: scheme,
+    colorScheme: colors,
+    textSelectionTheme: isSepia
+        ? const TextSelectionThemeData(
+            selectionColor: Color(0xFFD6C3A4),
+            selectionHandleColor: Color(0xFF795839),
+          )
+        : null,
     scaffoldBackgroundColor: theme.background,
     appBarTheme: AppBarTheme(
       backgroundColor: theme.background,

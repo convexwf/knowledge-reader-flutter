@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:knowledge_reader/app/theme.dart';
 import 'package:knowledge_reader/application/providers.dart';
 import 'package:knowledge_reader/data/local/library_store.dart';
 import 'package:knowledge_reader/main.dart';
@@ -141,6 +142,15 @@ void main() {
         tester,
         find.textContaining('已连接'),
         timeout: const Duration(seconds: 30),
+      );
+
+      final sepia = find.text('护眼');
+      await tester.ensureVisible(sepia);
+      await tester.tap(sepia);
+      await tester.pumpAndSettle();
+      expect(
+        Theme.of(tester.element(sepia)).colorScheme.surface,
+        ReaderTheme.sepia.background,
       );
 
       // Back to the library and sync the catalog.

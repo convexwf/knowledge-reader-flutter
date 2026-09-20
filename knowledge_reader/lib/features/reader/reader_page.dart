@@ -617,6 +617,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
                       source
                     else
                       ReaderHighlights(
+                        background: preferences.theme.annotationBackground,
                         quotes: sectionMarks
                             .map((mark) => mark.quote)
                             .nonNulls

@@ -12,15 +12,19 @@ typedef AssetPathResolver = String? Function(String assetId);
 
 /// Source quotes attached to the current section.
 class ReaderHighlights extends InheritedWidget {
-  const ReaderHighlights({super.key, required this.quotes, required super.child});
+  const ReaderHighlights({
+    super.key,
+    required this.quotes,
+    required super.child,
+    this.background,
+  });
 
   final List<String> quotes;
-
-  static List<String> of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<ReaderHighlights>()?.quotes ?? const [];
+  final Color? background;
 
   @override
-  bool updateShouldNotify(ReaderHighlights oldWidget) => !listEquals(quotes, oldWidget.quotes);
+  bool updateShouldNotify(ReaderHighlights oldWidget) =>
+      background != oldWidget.background || !listEquals(quotes, oldWidget.quotes);
 }
 
 /// Renders inline text using the token stream from the inline parser.
@@ -88,7 +92,9 @@ class _InlineTextState extends State<InlineText> {
         style: widget.style,
         children: inlineTokens.expand((token) => _spanFor(token, widget.style)).toList(growable: false),
       );
-      blocks.add(Text.rich(_highlight(span, ReaderHighlights.of(context))));
+      final highlights =
+          context.dependOnInheritedWidgetOfExactType<ReaderHighlights>();
+      blocks.add(Text.rich(_highlight(span, highlights)));
       inlineTokens.clear();
     }
 
@@ -111,7 +117,8 @@ class _InlineTextState extends State<InlineText> {
     );
   }
 
-  TextSpan _highlight(TextSpan span, List<String> quotes) {
+  TextSpan _highlight(TextSpan span, ReaderHighlights? highlights) {
+    final quotes = highlights?.quotes ?? const <String>[];
     if (quotes.isEmpty) return span;
     final text = span.toPlainText(includeSemanticsLabels: false);
     final ranges = <TextRange>[];
@@ -122,7 +129,8 @@ class _InlineTextState extends State<InlineText> {
     if (ranges.isEmpty) return span;
 
     final darkText = widget.style.color == null || widget.style.color!.computeLuminance() < 0.5;
-    final background = darkText ? const Color(0xFFFFE49A) : const Color(0xFF66501E);
+    final background = highlights?.background ??
+        (darkText ? const Color(0xFFFFE49A) : const Color(0xFF66501E));
     var offset = 0;
 
     InlineSpan mark(InlineSpan node) {
