@@ -26,13 +26,19 @@ class _WorkspaceTabMenuState extends State<WorkspaceTabMenu> {
 
   @override
   Widget build(BuildContext context) {
-    final canAdd = widget.tabs.tabs.length < maxReaderTabs;
+    final tabCount = widget.tabs.tabs.length;
+    final canAdd = tabCount < maxReaderTabs;
+    final colors = Theme.of(context).colorScheme;
     final screenSize = MediaQuery.sizeOf(context);
-    final menuWidth = screenSize.width - 16;
+    final menuWidth = (screenSize.width - 24).clamp(0.0, 360.0);
     return MenuAnchor(
       controller: _controller,
       crossAxisUnconstrained: false,
       style: MenuStyle(
+        backgroundColor: WidgetStatePropertyAll(colors.surfaceContainerLowest),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        ),
         alignment: AlignmentDirectional.bottomEnd,
         fixedSize: WidgetStatePropertyAll(Size.fromWidth(menuWidth)),
       ),
@@ -64,11 +70,14 @@ class _WorkspaceTabMenuState extends State<WorkspaceTabMenu> {
       ],
       builder: (context, controller, child) => IconButton(
         key: const ValueKey('open-workspace-tabs'),
-        tooltip: '窗口 · ${widget.tabs.tabs.length}/$maxReaderTabs',
+        tooltip: '窗口 · $tabCount/$maxReaderTabs',
         onPressed: () =>
             controller.isOpen ? controller.close() : controller.open(),
         icon: Badge(
-          label: Text('${widget.tabs.tabs.length}'),
+          isLabelVisible: tabCount > 1,
+          backgroundColor: colors.secondaryContainer,
+          textColor: colors.onSecondaryContainer,
+          label: Text('$tabCount'),
           child: const Icon(Icons.tab_outlined),
         ),
       ),

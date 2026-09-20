@@ -124,9 +124,14 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                             'library-${widget.tabId}',
                           ),
                           physics: const AlwaysScrollableScrollPhysics(),
-                          padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
+                          padding: EdgeInsets.fromLTRB(
+                            _shelfMargin(context),
+                            14,
+                            _shelfMargin(context),
+                            24,
+                          ),
                           itemCount:
-                              items.length + (continueItem == null ? 0 : 1),
+                              items.length + (continueItem == null ? 1 : 2),
                           itemBuilder: (context, index) {
                             if (continueItem != null && index == 0) {
                               return _continueReading(
@@ -135,8 +140,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                 recentProgress!,
                               );
                             }
-                            final item =
-                                items[index - (continueItem == null ? 0 : 1)];
+                            final row = index - (continueItem == null ? 1 : 2);
+                            if (row < 0) {
+                              return _shelfHeader(context, items.length);
+                            }
+                            final item = items[row];
                             return _tile(
                               context,
                               ref,
@@ -144,6 +152,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                               library[item.itemId],
                               progress[item.itemId],
                               downloads[item.itemId],
+                              first: row == 0,
+                              last: row == items.length - 1,
                             );
                           },
                         ),
@@ -156,22 +166,59 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     );
   }
 
-  Widget _offlineIndicator(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      color: colors.errorContainer.withValues(alpha: 0.45),
+  double _shelfMargin(BuildContext context) =>
+      ((MediaQuery.sizeOf(context).width - 780) / 2).clamp(
+        16.0,
+        double.infinity,
+      );
+
+  Widget _shelfHeader(BuildContext context, int count) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(2, 4, 2, 12),
       child: Row(
         children: [
-          Icon(Icons.error_outline, size: 16, color: colors.onErrorContainer),
-          const SizedBox(width: 4),
+          Expanded(child: Text('全部条目', style: theme.textTheme.titleMedium)),
           Text(
-            '离线',
-            style: Theme.of(context).textTheme.labelMedium
-                ?.copyWith(color: colors.onErrorContainer),
+            '$count 篇',
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _offlineIndicator(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        _shelfMargin(context),
+        4,
+        _shelfMargin(context),
+        2,
+      ),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.surfaceContainer,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: [
+              Icon(
+                Icons.cloud_off_outlined,
+                size: 17,
+                color: colors.onSurfaceVariant,
+              ),
+              const SizedBox(width: 8),
+              Flexible(child: Text('离线', style: theme.textTheme.labelMedium)),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -183,57 +230,76 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   ) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    const radius = BorderRadius.all(Radius.circular(16));
+    const radius = BorderRadius.all(Radius.circular(20));
+    final foreground = colors.onPrimaryContainer;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.only(bottom: 22),
       child: Material(
-        color: colors.secondaryContainer,
-        borderRadius: radius,
+        color: colors.primaryContainer,
+        shape: RoundedRectangleBorder(borderRadius: radius),
+        clipBehavior: Clip.antiAlias,
         child: InkWell(
-          borderRadius: radius,
           onTap: () => _open(ref, item, local),
           child: Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(18, 15, 18, 16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '继续阅读',
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    color: colors.onSecondaryContainer,
-                  ),
-                ),
-                const SizedBox(height: 6),
                 Row(
                   children: [
+                    Icon(
+                      Icons.auto_stories_outlined,
+                      size: 18,
+                      color: foreground,
+                    ),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        item.title.isEmpty ? item.itemId : item.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleLarge?.copyWith(
-                          color: colors.onSecondaryContainer,
+                        '继续阅读',
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          color: foreground,
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
                     Icon(
-                      Icons.chevron_right,
-                      color: colors.onSecondaryContainer,
+                      Icons.arrow_forward_rounded,
+                      size: 20,
+                      color: foreground,
                     ),
                   ],
                 ),
+                const SizedBox(height: 8),
+                Text(
+                  item.title.isEmpty ? item.itemId : item.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    color: foreground,
+                    height: 1.25,
+                  ),
+                ),
                 if (reading.fraction case final fraction?) ...[
                   const SizedBox(height: 12),
-                  LinearProgressIndicator(
-                    value: fraction,
-                    minHeight: 4,
-                    borderRadius: BorderRadius.circular(8),
-                    color: colors.onSecondaryContainer,
-                    backgroundColor: colors.onSecondaryContainer.withValues(
-                      alpha: 0.17,
-                    ),
-                    semanticsLabel: '文章阅读进度',
+                  Row(
+                    children: [
+                      Expanded(
+                        child: LinearProgressIndicator(
+                          value: fraction,
+                          minHeight: 4,
+                          borderRadius: BorderRadius.circular(8),
+                          color: foreground,
+                          backgroundColor: foreground.withValues(alpha: 0.17),
+                          semanticsLabel: '文章阅读进度',
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Text(
+                        '${(fraction * 100).round()}%',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: foreground,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ],
@@ -250,8 +316,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     CatalogItem item,
     LocalItemState? local,
     ReadingProgress? reading,
-    DownloadState? download,
-  ) {
+    DownloadState? download, {
+    required bool first,
+    required bool last,
+  }) {
     final state = _localState(item, local);
     final active = download?.isActive ?? false;
     final failed = download?.hasFailed ?? false;
@@ -260,75 +328,100 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final colors = theme.colorScheme;
     final progressText = _progressText(reading);
     final installing = download?.phase == DownloadPhase.installing;
-    const radius = BorderRadius.all(Radius.circular(12));
+    final radius = BorderRadius.vertical(
+      top: first ? const Radius.circular(16) : Radius.zero,
+      bottom: last ? const Radius.circular(16) : Radius.zero,
+    );
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Material(
-        color: colors.surfaceContainerLow,
-        borderRadius: radius,
-        child: InkWell(
-          borderRadius: radius,
-          onTap: () => _open(ref, item, local),
-          onLongPress: () => _showActions(context, ref, item, local),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        item.title.isEmpty ? item.itemId : item.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        [item.sourceLabel, ?progressText].join(' · '),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      if (active) ...[
-                        LinearProgressIndicator(
-                          value: installing ? null : download?.progress,
-                          minHeight: 3,
-                        ),
-                        const SizedBox(height: 3),
+    return Material(
+      color: colors.surfaceContainerLowest,
+      borderRadius: radius,
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          InkWell(
+            onTap: () => _open(ref, item, local),
+            onLongPress: () => _showActions(context, ref, item, local),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 11, 6, 11),
+              child: Row(
+                children: [
+                  _sourceIcon(item, colors),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                         Text(
-                          installing ? '正在解压并校验…' : '正在下载…',
-                          style: theme.textTheme.labelSmall,
+                          item.title.isEmpty ? item.itemId : item.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleMedium,
                         ),
-                      ] else if (failed)
+                        const SizedBox(height: 4),
                         Text(
-                          download?.message ?? '下载失败',
+                          [item.sourceLabel, ?progressText].join(' · '),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.bodySmall?.copyWith(
-                            color: colors.error,
+                            color: colors.onSurfaceVariant,
                           ),
-                        )
-                      else
-                        _StateChip(state: state),
-                    ],
+                        ),
+                        const SizedBox(height: 4),
+                        if (active) ...[
+                          LinearProgressIndicator(
+                            value: installing ? null : download?.progress,
+                            minHeight: 3,
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            installing ? '正在解压并校验…' : '正在下载…',
+                            style: theme.textTheme.labelSmall,
+                          ),
+                        ] else if (failed)
+                          Text(
+                            download?.message ?? '下载失败',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: colors.error,
+                            ),
+                          )
+                        else
+                          _StateChip(state: state),
+                      ],
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                SizedBox(
-                  width: 48,
-                  child: Center(child: _trailing(ref, item, state, download)),
-                ),
-              ],
+                  const SizedBox(width: 4),
+                  SizedBox(
+                    width: 48,
+                    child: Center(child: _trailing(ref, item, state, download)),
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
+          if (!last) const Divider(height: 1, indent: 62, endIndent: 12),
+        ],
       ),
+    );
+  }
+
+  Widget _sourceIcon(CatalogItem item, ColorScheme colors) {
+    final icon = switch (item.sourceType.toLowerCase()) {
+      'epub' => Icons.menu_book_outlined,
+      'pdf' => Icons.picture_as_pdf_outlined,
+      _ => Icons.article_outlined,
+    };
+    return Container(
+      height: 38,
+      width: 38,
+      decoration: BoxDecoration(
+        color: colors.surfaceContainer,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      alignment: Alignment.center,
+      child: Icon(icon, color: colors.primary, size: 19),
     );
   }
 
@@ -341,18 +434,27 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     await ref.read(progressProvider.notifier).refresh();
   }
 
-  Widget _trailing(WidgetRef ref, CatalogItem item, LocalContentState state, DownloadState? download) {
+  Widget _trailing(
+    WidgetRef ref,
+    CatalogItem item,
+    LocalContentState state,
+    DownloadState? download,
+  ) {
     if (download?.phase == DownloadPhase.downloading) {
       return IconButton(
         tooltip: '取消下载',
         icon: const Icon(Icons.close),
-        onPressed: () => ref.read(downloadProvider.notifier).cancel(item.itemId),
+        onPressed: () =>
+            ref.read(downloadProvider.notifier).cancel(item.itemId),
       );
     }
     if (download?.phase == DownloadPhase.installing) {
       return const Padding(
         padding: EdgeInsets.all(14),
-        child: SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+        child: SizedBox.square(
+          dimension: 18,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
       );
     }
     if (download?.hasFailed ?? false) {
@@ -364,14 +466,21 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     }
     switch (state) {
       case LocalContentState.upToDate:
-        return const Tooltip(
+        return Tooltip(
           message: '本机已缓存，可离线阅读',
-          child: Icon(Icons.offline_pin, color: Colors.green),
+          child: Icon(
+            Icons.offline_pin_outlined,
+            size: 21,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
         );
       case LocalContentState.needsUpdate:
         return IconButton(
           tooltip: '内容已更新，点击下载新版本',
-          icon: const Icon(Icons.sync_problem, color: Colors.orange),
+          icon: Icon(
+            Icons.sync_problem,
+            color: Theme.of(context).colorScheme.primary,
+          ),
           onPressed: () => ref.read(downloadProvider.notifier).download(item),
         );
       case LocalContentState.notDownloaded:
@@ -467,23 +576,29 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     );
   }
 
-  void _showDetails(BuildContext context, CatalogItem item, LocalItemState? local) {
+  void _showDetails(
+    BuildContext context,
+    CatalogItem item,
+    LocalItemState? local,
+  ) {
     showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('条目详情'),
         content: SingleChildScrollView(
-          child: Text([
-            '标题：${item.title}',
-            '来源：${item.sourceUrl ?? item.sourceType}',
-            'itemId：${item.itemId}',
-            'docId：${item.docId ?? '—'}',
-            '服务端指纹：${item.contentHash ?? '—'}',
-            '本地指纹：${local?.contentHash ?? '未下载'}',
-            '包大小：${item.packageBytes == null ? '—' : _formatBytes(item.packageBytes!)}',
-            if (item.sectionCount != null) '小节：${item.sectionCount}',
-            '更新时间：${_formatDate(item.parsedAt ?? item.updatedAt)}',
-          ].join('\n')),
+          child: Text(
+            [
+              '标题：${item.title}',
+              '来源：${item.sourceUrl ?? item.sourceType}',
+              'itemId：${item.itemId}',
+              'docId：${item.docId ?? '—'}',
+              '服务端指纹：${item.contentHash ?? '—'}',
+              '本地指纹：${local?.contentHash ?? '未下载'}',
+              '包大小：${item.packageBytes == null ? '—' : _formatBytes(item.packageBytes!)}',
+              if (item.sectionCount != null) '小节：${item.sectionCount}',
+              '更新时间：${_formatDate(item.parsedAt ?? item.updatedAt)}',
+            ].join('\n'),
+          ),
         ),
         actions: [
           TextButton(
@@ -508,7 +623,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(text, textAlign: TextAlign.center, style: TextStyle(color: isError ? Colors.redAccent : null)),
+            Text(
+              text,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: isError ? Colors.redAccent : null),
+            ),
             const SizedBox(height: 16),
             FilledButton.tonal(
               onPressed: () => isError
@@ -555,7 +674,9 @@ String? _progressText(ReadingProgress? progress) {
   final fraction = progress?.fraction;
   if (fraction == null || fraction < 0.01) return null;
   final percent = (fraction * 100).clamp(1, 100).round();
-  final when = progress == null ? '' : ' · ${_formatRelative(progress.updatedAt)}';
+  final when = progress == null
+      ? ''
+      : ' · ${_formatRelative(progress.updatedAt)}';
   return '读到 $percent%$when';
 }
 

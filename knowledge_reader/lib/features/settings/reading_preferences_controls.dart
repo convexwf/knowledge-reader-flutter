@@ -23,7 +23,18 @@ class ReadingPreferencesControls extends ConsumerWidget {
         SegmentedButton<ReaderTheme>(
           segments: [
             for (final option in ReaderTheme.values)
-              ButtonSegment(value: option, label: Text(option.label)),
+              ButtonSegment(
+                value: option,
+                icon: DecoratedBox(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: option.background,
+                    border: Border.all(color: colors.outline),
+                  ),
+                  child: const SizedBox.square(dimension: 12),
+                ),
+                label: Text(option.label),
+              ),
           ],
           selected: {preferences.theme},
           onSelectionChanged: (selection) =>
@@ -49,7 +60,7 @@ class ReadingPreferencesControls extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 12),
-        Text('字号 ${preferences.fontScale.toStringAsFixed(1)}'),
+        Text('字号 · ${(17 * preferences.fontScale).round()} sp'),
         Slider(
           value: preferences.fontScale,
           min: 0.8,
@@ -59,7 +70,7 @@ class ReadingPreferencesControls extends ConsumerWidget {
           onChanged: (value) =>
               controller.save(preferences.copyWith(fontScale: value)),
         ),
-        Text('行距 ${preferences.lineHeight.toStringAsFixed(1)}'),
+        Text('行距 · ${preferences.lineHeight.toStringAsFixed(1)} 倍'),
         Slider(
           value: preferences.lineHeight,
           min: 1.2,

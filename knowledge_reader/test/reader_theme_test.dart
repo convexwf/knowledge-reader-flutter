@@ -11,6 +11,26 @@ double contrast(Color first, Color second) {
 }
 
 void main() {
+  test('light and dark library and reading surfaces keep text legible', () {
+    for (final theme in [ReaderTheme.light, ReaderTheme.dark]) {
+      final app = buildAppTheme(theme);
+      final colors = app.colorScheme;
+      expect(colors.surface, theme.background);
+      expect(
+        contrast(colors.onSurface, colors.surfaceContainerLowest),
+        greaterThan(7),
+      );
+      expect(
+        contrast(colors.onSurfaceVariant, colors.surfaceContainerLowest),
+        greaterThan(4.5),
+      );
+      expect(
+        contrast(colors.onPrimaryContainer, colors.primaryContainer),
+        greaterThan(4.5),
+      );
+    }
+  });
+
   test(
     'sepia keeps paper, secondary text and both text highlights readable',
     () {

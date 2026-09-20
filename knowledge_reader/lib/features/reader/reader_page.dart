@@ -496,48 +496,59 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
 
   Widget _readerTools(KnowledgeDocument document, {required bool hasOutline}) {
     final colors = Theme.of(context).colorScheme;
-    return Material(
-      color: colors.surfaceContainer,
-      shape: Border(top: BorderSide(color: colors.outlineVariant)),
-      child: SafeArea(
-        top: false,
-        minimum: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        child: Row(
-          children: [
-            _tool(
-              '目录',
-              Icons.list_alt,
-              hasOutline
-                  ? () => _scaffoldKey.currentState?.openEndDrawer()
-                  : null,
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 500),
+        child: Material(
+          color: colors.surfaceContainerLowest,
+          elevation: 4,
+          shadowColor: Colors.black.withValues(alpha: 0.16),
+          shape: RoundedRectangleBorder(
+            side: BorderSide(color: colors.outlineVariant),
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
+            child: Row(
+              children: [
+                _tool(
+                  '目录',
+                  Icons.list_alt,
+                  hasOutline
+                      ? () => _scaffoldKey.currentState?.openEndDrawer()
+                      : null,
+                ),
+                _tool(
+                  '译文',
+                  Icons.translate_outlined,
+                  _chooseTranslation,
+                  active: _translationLanguage != null,
+                ),
+                _tool(
+                  '标注',
+                  Icons.edit_note_outlined,
+                  () => _showAnnotations(document),
+                ),
+                _tool(
+                  '合集',
+                  Icons.collections_bookmark_outlined,
+                  () => browseCollections(
+                    context,
+                    ref,
+                    tabId: widget.tabId,
+                    currentItemId: widget.item.itemId,
+                  ),
+                ),
+                _tool(
+                  '排版',
+                  Icons.format_size,
+                  () => _showReadingAppearance(context),
+                ),
+              ],
             ),
-            _tool(
-              '译文',
-              Icons.translate_outlined,
-              _chooseTranslation,
-              active: _translationLanguage != null,
-            ),
-            _tool(
-              '标注',
-              Icons.edit_note_outlined,
-              () => _showAnnotations(document),
-            ),
-            _tool(
-              '合集',
-              Icons.collections_bookmark_outlined,
-              () => browseCollections(
-                context,
-                ref,
-                tabId: widget.tabId,
-                currentItemId: widget.item.itemId,
-              ),
-            ),
-            _tool(
-              '排版',
-              Icons.format_size,
-              () => _showReadingAppearance(context),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -559,7 +570,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
           style: TextButton.styleFrom(
             foregroundColor: active
                 ? colors.onPrimaryContainer
-                : colors.onSurface,
+                : colors.onSurfaceVariant,
             backgroundColor: active ? colors.primaryContainer : null,
             padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
             shape: RoundedRectangleBorder(
@@ -574,7 +585,10 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
               Text(
                 label,
                 textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.labelSmall,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ],
           ),
@@ -665,7 +679,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
                 _readingMargin(context),
                 20,
                 _readingMargin(context),
-                64,
+                88,
               ),
               itemCount: document.sections.length + 1,
               itemBuilder: (context, index) {
@@ -831,46 +845,57 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     final source = meta.sourceUrl;
     final uri = source == null ? null : Uri.tryParse(source);
     final host = uri == null || uri.host.isEmpty ? null : uri.host;
-    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    final colors = Theme.of(context).colorScheme;
     final metaStyle = baseStyle.copyWith(
-      color: muted,
+      color: colors.onSurfaceVariant,
       fontSize: 13,
       height: 1.4,
     );
     return Padding(
-      padding: const EdgeInsets.only(top: 12, bottom: 12),
+      // Give the title clearance under the top controls without moving the
+      // document when the controls are toggled.
+      padding: const EdgeInsets.only(top: 44, bottom: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             meta.title.isEmpty ? state.item.title : meta.title,
             style: baseStyle.copyWith(
-              fontSize: baseStyle.fontSize! * 1.75,
+              fontSize: baseStyle.fontSize! * 1.85,
               fontWeight: FontWeight.w700,
-              height: 1.22,
+              height: 1.2,
             ),
           ),
           if (meta.authors.isNotEmpty || host != null) ...[
-            const SizedBox(height: 14),
+            const SizedBox(height: 10),
             Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
               spacing: 12,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 if (meta.authors.isNotEmpty)
                   Text(meta.authors.join('、'), style: metaStyle),
                 if (host != null && source != null)
-                  TextButton(
+                  TextButton.icon(
                     onPressed: () => _openLink(source),
                     style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      foregroundColor: muted,
+                      foregroundColor: colors.primary,
+                      backgroundColor: colors.surfaceContainer,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
                     ),
-                    child: Text(host, style: metaStyle),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 14),
+                    label: Text(
+                      host,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
               ],
             ),
           ],
-          const SizedBox(height: 14),
+          const SizedBox(height: 18),
           const Divider(height: 1),
         ],
       ),

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../app/theme.dart';
 import '../../application/providers.dart';
 import '../../application/reader_tabs.dart';
 import '../../data/remote/server_client.dart';
@@ -42,50 +41,100 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       _initialised = true;
       if (config.isConfigured) {
         // Quietly confirm the stored configuration the first time the page opens.
-        WidgetsBinding.instance.addPostFrameCallback((_) => _verify(quiet: true));
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _verify(quiet: true),
+        );
       }
     }
 
-    final preferences = ref.watch(preferencesProvider).value ?? const ReaderPreferences();
     final library = ref.watch(libraryIndexProvider).value ?? const {};
-    final openReaderTabs = ref.watch(readerTabsProvider).value?.tabs.where((tab) => tab.isReader).length ?? 0;
+    final openReaderTabs =
+        ref
+            .watch(readerTabsProvider)
+            .value
+            ?.tabs
+            .where((tab) => tab.isReader)
+            .length ??
+        0;
 
+    final theme = Theme.of(context);
+    final margin = ((MediaQuery.sizeOf(context).width - 680) / 2).clamp(
+      16.0,
+      double.infinity,
+    );
     return Scaffold(
       appBar: AppBar(title: const Text('设置')),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.fromLTRB(margin, 10, margin, 24),
         children: [
-          _connectionCard(context, preferences),
-          const SizedBox(height: 20),
-          const ReadingPreferencesControls(),
-          const Divider(height: 36),
-          _sectionTitle(context, '本地存储'),
-          Text('已下载文档：${library.length} 篇'),
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            icon: const Icon(Icons.delete_outline),
-            label: const Text('清理全部离线内容'),
-            onPressed: library.isEmpty || openReaderTabs > 0 ? null : _clearLibrary,
+          _connectionCard(context),
+          const SizedBox(height: 14),
+          const Card(
+            margin: EdgeInsets.zero,
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: ReadingPreferencesControls(),
+            ),
           ),
-          if (openReaderTabs > 0)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                '请先关闭阅读中的标签页，再清理离线内容。',
-                style: Theme.of(context).textTheme.bodySmall,
+          const SizedBox(height: 14),
+          Card(
+            margin: EdgeInsets.zero,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _sectionTitle(context, '本地存储'),
+                  Text(
+                    '已下载文档：${library.length} 篇',
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.delete_outline),
+                    label: const Text('清理全部离线内容'),
+                    onPressed: library.isEmpty || openReaderTabs > 0
+                        ? null
+                        : _clearLibrary,
+                  ),
+                  if (openReaderTabs > 0)
+                    Text(
+                      '请先关闭阅读中的标签页，再清理离线内容。',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                ],
               ),
             ),
+          ),
         ],
       ),
     );
   }
 
-  Widget _connectionCard(BuildContext context, ReaderPreferences preferences) {
+  Widget _connectionCard(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final (icon, color, label) = switch (_connection) {
-      ConnectionState.connected => (Icons.cloud_done_outlined, Colors.green, '已连接'),
-      ConnectionState.failed => (Icons.cloud_off_outlined, Colors.redAccent, '连接失败'),
-      ConnectionState.checking => (Icons.cloud_sync_outlined, Colors.orange, '连接中…'),
-      ConnectionState.unknown => (Icons.cloud_queue, Colors.grey, '未验证'),
+      ConnectionState.connected => (
+        Icons.cloud_done_outlined,
+        colors.primary,
+        '已连接',
+      ),
+      ConnectionState.failed => (
+        Icons.cloud_off_outlined,
+        colors.error,
+        '连接失败',
+      ),
+      ConnectionState.checking => (
+        Icons.cloud_sync_outlined,
+        colors.onSurfaceVariant,
+        '连接中…',
+      ),
+      ConnectionState.unknown => (
+        Icons.cloud_queue,
+        colors.onSurfaceVariant,
+        '未验证',
+      ),
     };
 
     return Card(
@@ -102,8 +151,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    _connectionDetail.isEmpty ? label : '$label · $_connectionDetail',
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: color),
+                    _connectionDetail.isEmpty
+                        ? label
+                        : '$label · $_connectionDetail',
+                    style: Theme.of(context).textTheme.bodyMedium
+                        ?.copyWith(color: color),
                   ),
                 ),
               ],
@@ -116,7 +168,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               decoration: const InputDecoration(
                 labelText: '服务地址',
                 hintText: 'https://reader.example.com',
-                border: OutlineInputBorder(),
+                prefixIcon: Icon(Icons.link_outlined),
               ),
             ),
             const SizedBox(height: 12),
@@ -125,17 +177,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               obscureText: true,
               decoration: const InputDecoration(
                 labelText: '访问令牌',
-                border: OutlineInputBorder(),
+                prefixIcon: Icon(Icons.key_outlined),
               ),
             ),
             const SizedBox(height: 12),
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
               children: [
                 FilledButton(
-                  onPressed: _connection == ConnectionState.checking ? null : _saveAndVerify,
+                  onPressed: _connection == ConnectionState.checking
+                      ? null
+                      : _saveAndVerify,
                   child: const Text('保存并测试连接'),
                 ),
-                const SizedBox(width: 12),
                 if (_connection == ConnectionState.connected)
                   TextButton(
                     onPressed: _clearConfig,
@@ -150,9 +205,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 
   Widget _sectionTitle(BuildContext context, String text) => Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Text(text, style: Theme.of(context).textTheme.titleMedium),
-      );
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Text(text, style: Theme.of(context).textTheme.titleMedium),
+  );
 
   Future<void> _saveAndVerify() async {
     final config = ServerConfig(
@@ -195,15 +250,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         _connectionDetail = error is ServerException ? error.message : '$error';
       });
       if (!quiet) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('连接失败：$_connectionDetail')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('连接失败：$_connectionDetail')));
       }
     }
   }
 
   Future<void> _clearConfig() async {
-    await ref.read(serverConfigProvider.notifier).save(const ServerConfig(baseUrl: '', token: ''));
+    await ref
+        .read(serverConfigProvider.notifier)
+        .save(const ServerConfig(baseUrl: '', token: ''));
     _urlController.clear();
     _tokenController.clear();
     setState(() {
@@ -220,7 +276,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
     ref.invalidate(libraryIndexProvider);
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已清理离线内容')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('已清理离线内容')));
     }
   }
 }
