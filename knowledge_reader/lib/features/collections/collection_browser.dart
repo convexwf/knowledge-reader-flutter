@@ -79,6 +79,7 @@ class _CollectionBrowserState extends ConsumerState<_CollectionBrowser> {
         )
         .firstOrNull;
 
+    final colors = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
         leading: _collectionId != null
@@ -110,12 +111,21 @@ class _CollectionBrowserState extends ConsumerState<_CollectionBrowser> {
           if (rows.isEmpty) {
             return Center(child: Text(current == null ? '暂无合集' : '本文不属于任何合集'));
           }
-          return ListView.builder(
+          return ListView.separated(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             itemCount: rows.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 8),
             itemBuilder: (context, index) {
               final entry = rows[index];
               return ListTile(
-                leading: const Icon(Icons.collections_bookmark_outlined),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                tileColor: colors.surfaceContainerLow,
+                leading: Icon(
+                  Icons.collections_bookmark_outlined,
+                  color: colors.primary,
+                ),
                 title: Text(entry.title),
                 subtitle: Text('${entry.members.length} 篇'),
                 trailing: const Icon(Icons.chevron_right),
@@ -146,8 +156,19 @@ class _CollectionBrowserState extends ConsumerState<_CollectionBrowser> {
     final readableIndex = readable.indexWhere(
       (member) => member.itemId == current,
     );
+    final theme = Theme.of(context);
     return Column(
       children: [
+        if (currentIndex >= 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 6),
+            child: Text(
+              '第 ${currentIndex + 1} / ${members.length} 篇',
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
         if (currentIndex >= 0 && readableIndex >= 0)
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
@@ -176,6 +197,7 @@ class _CollectionBrowserState extends ConsumerState<_CollectionBrowser> {
           child: members.isEmpty
               ? const Center(child: Text('合集为空'))
               : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
                   itemCount: members.length,
                   itemBuilder: (context, index) {
                     final member = members[index];
@@ -184,8 +206,14 @@ class _CollectionBrowserState extends ConsumerState<_CollectionBrowser> {
                     return Padding(
                       padding: EdgeInsets.only(
                         left: member.depth.clamp(0, 4) * 12.0,
+                        bottom: 4,
                       ),
                       child: ListTile(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        selectedTileColor: theme.colorScheme.secondaryContainer,
+                        selectedColor: theme.colorScheme.onSecondaryContainer,
                         selected: isCurrent,
                         title: Text(item?.title ?? '目录中暂无此条目'),
                         subtitle: isCurrent ? const Text('正在阅读') : null,

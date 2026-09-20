@@ -278,6 +278,7 @@ class _ReaderAnnotationsSheetState
         )
         .toList();
     final outbox = ref.read(annotationOutboxProvider.notifier);
+    final colors = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
@@ -322,9 +323,16 @@ class _ReaderAnnotationsSheetState
             Flexible(
               child: ListView(
                 shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
                 children: [
                   for (final draft in pending)
                     ListTile(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      tileColor: draft.error == null
+                          ? colors.secondaryContainer
+                          : colors.errorContainer,
                       title: Text(
                         draft.error ?? (draft.deleting ? '删除待同步' : '标注待同步'),
                       ),
@@ -367,11 +375,17 @@ class _ReaderAnnotationsSheetState
                           .toList();
                 return marks.isEmpty
                     ? const Center(child: Text('暂无标注，可长按正文选中文字后添加。'))
-                    : ListView.builder(
+                    : ListView.separated(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
                         itemCount: marks.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 8),
                         itemBuilder: (context, index) {
                           final mark = marks[index];
                           return ListTile(
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            tileColor: colors.surfaceContainerLow,
                             title: Text(
                               [
                                 annotationLabel(mark.type),

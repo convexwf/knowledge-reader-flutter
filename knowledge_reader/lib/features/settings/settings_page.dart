@@ -5,6 +5,7 @@ import '../../app/theme.dart';
 import '../../application/providers.dart';
 import '../../application/reader_tabs.dart';
 import '../../data/remote/server_client.dart';
+import 'reading_preferences_controls.dart';
 
 /// Connection state shown on the settings page.
 enum ConnectionState { unknown, checking, connected, failed }
@@ -56,42 +57,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         children: [
           _connectionCard(context, preferences),
           const SizedBox(height: 20),
-          _sectionTitle(context, '阅读偏好'),
-          Text(
-            '以下设置即时生效，无需保存。',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          const SizedBox(height: 12),
-          Text('主题：${preferences.theme.label}'),
-          SegmentedButton<ReaderTheme>(
-            segments: [
-              for (final theme in ReaderTheme.values)
-                ButtonSegment(value: theme, label: Text(theme.label)),
-            ],
-            selected: {preferences.theme},
-            onSelectionChanged: (selection) => ref
-                .read(preferencesProvider.notifier)
-                .save(preferences.copyWith(theme: selection.first)),
-          ),
-          const SizedBox(height: 16),
-          Text('字号：${preferences.fontScale.toStringAsFixed(1)}'),
-          Slider(
-            value: preferences.fontScale,
-            min: 0.8,
-            max: 1.6,
-            divisions: 16,
-            onChanged: (value) =>
-                ref.read(preferencesProvider.notifier).save(preferences.copyWith(fontScale: value)),
-          ),
-          Text('行距：${preferences.lineHeight.toStringAsFixed(1)}'),
-          Slider(
-            value: preferences.lineHeight,
-            min: 1.2,
-            max: 2.2,
-            divisions: 10,
-            onChanged: (value) =>
-                ref.read(preferencesProvider.notifier).save(preferences.copyWith(lineHeight: value)),
-          ),
+          const ReadingPreferencesControls(),
           const Divider(height: 36),
           _sectionTitle(context, '本地存储'),
           Text('已下载文档：${library.length} 篇'),

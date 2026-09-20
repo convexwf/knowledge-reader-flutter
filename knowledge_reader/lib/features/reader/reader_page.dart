@@ -17,6 +17,7 @@ import '../../domain/model/catalog.dart';
 import '../../domain/model/document.dart';
 import '../../domain/model/reader_content.dart';
 import '../collections/collection_browser.dart';
+import '../settings/reading_preferences_controls.dart';
 import 'inline_text.dart';
 import 'reader_annotations.dart';
 import 'reader_outline_drawer.dart';
@@ -361,22 +362,6 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     }
   }
 
-  void _openReaderFeature(String feature, KnowledgeDocument document) {
-    switch (feature) {
-      case 'translations':
-        _chooseTranslation();
-      case 'collections':
-        browseCollections(
-          context,
-          ref,
-          tabId: widget.tabId,
-          currentItemId: widget.item.itemId,
-        );
-      case 'annotations':
-        _showAnnotations(document);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     ref.listen<AsyncValue<ReaderState?>>(readerProvider, (previous, next) {
@@ -419,7 +404,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     final theme = preferences.theme;
     final baseStyle = TextStyle(
       color: theme.foreground,
-      fontSize: 16 * preferences.fontScale,
+      fontSize: 17 * preferences.fontScale,
       height: preferences.lineHeight,
     );
 
@@ -431,52 +416,6 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
       child: Scaffold(
         key: _scaffoldKey,
         backgroundColor: theme.background,
-        appBar: _showReaderControls
-            ? AppBar(
-                automaticallyImplyLeading: false,
-                leading: IconButton(
-                  tooltip: '返回列表',
-                  icon: const Icon(Icons.arrow_back),
-                  onPressed: _returnToLibrary,
-                ),
-                title: Text(
-                  currentReaderState?.item.title ?? widget.item.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                actions: [
-                  IconButton(
-                    tooltip: '字号',
-                    icon: const Icon(Icons.format_size),
-                    onPressed: () => _showFontSheet(context),
-                  ),
-                  IconButton(
-                    tooltip: '主题',
-                    icon: const Icon(Icons.contrast),
-                    onPressed: () => _cycleTheme(preferences),
-                  ),
-                  if (currentReaderState?.document != null)
-                    IconButton(
-                      tooltip: '目录',
-                      icon: const Icon(Icons.list_alt),
-                      onPressed: () =>
-                          _scaffoldKey.currentState?.openEndDrawer(),
-                    ),
-                  if (currentReaderState?.document case final document?)
-                    PopupMenuButton<String>(
-                      tooltip: '译文、合集与标注',
-                      onSelected: (feature) =>
-                          _openReaderFeature(feature, document),
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(value: 'translations', child: Text('译文')),
-                        PopupMenuItem(value: 'collections', child: Text('合集')),
-                        PopupMenuItem(value: 'annotations', child: Text('标注')),
-                      ],
-                    ),
-                  if (widget.tabSwitcher != null) widget.tabSwitcher!,
-                ],
-              )
-            : null,
         endDrawer:
             currentReaderState?.document == null ||
                 currentReaderState?.outline == null
@@ -494,23 +433,151 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
                   );
                 },
               ),
-        body: Listener(
-          behavior: HitTestBehavior.translucent,
-          onPointerDown: _handlePointerDown,
-          onPointerMove: _handlePointerMove,
-          onPointerUp: _handlePointerUp,
-          onPointerCancel: _handlePointerCancel,
-          child: switch (state) {
-            AsyncLoading() => const Center(child: CircularProgressIndicator()),
-            AsyncError(:final error) => _message('加载失败：$error'),
-            _ when currentReaderState == null => const Center(
-              child: CircularProgressIndicator(),
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            Listener(
+              behavior: HitTestBehavior.translucent,
+              onPointerDown: _handlePointerDown,
+              onPointerMove: _handlePointerMove,
+              onPointerUp: _handlePointerUp,
+              onPointerCancel: _handlePointerCancel,
+              child: switch (state) {
+                AsyncLoading() => const Center(
+                  child: CircularProgressIndicator(),
+                ),
+                AsyncError(:final error) => _message('加载失败：$error'),
+                _ when currentReaderState == null => const Center(
+                  child: CircularProgressIndicator(),
+                ),
+                _ when currentReaderState.document == null => _message(
+                  currentReaderState.warning ?? '没有可显示的内容',
+                ),
+                _ => _document(currentReaderState, baseStyle, preferences),
+              },
             ),
-            _ when currentReaderState.document == null => _message(
-              currentReaderState.warning ?? '没有可显示的内容',
+            if (_showReaderControls) ...[
+              Align(
+                alignment: Alignment.topCenter,
+                child: SizedBox(
+                  height: kToolbarHeight,
+                  child: AppBar(
+                    primary: false,
+                    automaticallyImplyLeading: false,
+                    leading: IconButton(
+                      tooltip: '返回列表',
+                      icon: const Icon(Icons.arrow_back),
+                      onPressed: _returnToLibrary,
+                    ),
+                    title: Text(
+                      currentReaderState?.item.title ?? widget.item.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    actions: [?widget.tabSwitcher],
+                  ),
+                ),
+              ),
+              if (currentReaderState?.document case final document?)
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: _readerTools(
+                    document,
+                    hasOutline: currentReaderState!.outline != null,
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _readerTools(KnowledgeDocument document, {required bool hasOutline}) {
+    final colors = Theme.of(context).colorScheme;
+    return Material(
+      color: colors.surfaceContainer,
+      shape: Border(top: BorderSide(color: colors.outlineVariant)),
+      child: SafeArea(
+        top: false,
+        minimum: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Row(
+          children: [
+            _tool(
+              '目录',
+              Icons.list_alt,
+              hasOutline
+                  ? () => _scaffoldKey.currentState?.openEndDrawer()
+                  : null,
             ),
-            _ => _document(currentReaderState, baseStyle, preferences),
-          },
+            _tool(
+              '译文',
+              Icons.translate_outlined,
+              _chooseTranslation,
+              active: _translationLanguage != null,
+            ),
+            _tool(
+              '标注',
+              Icons.edit_note_outlined,
+              () => _showAnnotations(document),
+            ),
+            _tool(
+              '合集',
+              Icons.collections_bookmark_outlined,
+              () => browseCollections(
+                context,
+                ref,
+                tabId: widget.tabId,
+                currentItemId: widget.item.itemId,
+              ),
+            ),
+            _tool(
+              '排版',
+              Icons.format_size,
+              () => _showReadingAppearance(context),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _tool(
+    String label,
+    IconData icon,
+    VoidCallback? action, {
+    bool active = false,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    return Expanded(
+      child: Tooltip(
+        message: label,
+        excludeFromSemantics: true,
+        child: TextButton(
+          onPressed: action,
+          style: TextButton.styleFrom(
+            foregroundColor: active
+                ? colors.onPrimaryContainer
+                : colors.onSurface,
+            backgroundColor: active ? colors.primaryContainer : null,
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 22),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.labelSmall,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -594,7 +661,12 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
               itemPositionsListener: _positionsListener,
               initialScrollIndex: restoreIndex,
               initialAlignment: savedLocation?.alignment ?? 0,
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 48),
+              padding: EdgeInsets.fromLTRB(
+                _readingMargin(context),
+                20,
+                _readingMargin(context),
+                64,
+              ),
               itemCount: document.sections.length + 1,
               itemBuilder: (context, index) {
                 if (index == 0) return _header(document, baseStyle, state);
@@ -667,8 +739,9 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
                         ),
                         child: Padding(
                           padding: const EdgeInsets.only(
-                            left: 12,
-                            top: 6,
+                            left: 14,
+                            right: 12,
+                            top: 10,
                             bottom: 12,
                           ),
                           child: Column(
@@ -743,54 +816,64 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     return (assetId) => store.assetFile(itemId, contentHash, assetId).path;
   }
 
+  double _readingMargin(BuildContext context) =>
+      ((MediaQuery.sizeOf(context).width - 660) / 2).clamp(
+        22.0,
+        double.infinity,
+      );
+
   Widget _header(
     KnowledgeDocument document,
     TextStyle baseStyle,
     ReaderState state,
   ) {
     final meta = document.meta;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          meta.title,
-          style: baseStyle.copyWith(
-            fontSize: baseStyle.fontSize! * 1.7,
-            fontWeight: FontWeight.w700,
-            height: 1.25,
-          ),
-        ),
-        if (meta.authors.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text(
-              meta.authors.join('、'),
-              style: baseStyle.copyWith(
-                color: baseStyle.color!.withValues(alpha: 0.7),
-              ),
+    final source = meta.sourceUrl;
+    final uri = source == null ? null : Uri.tryParse(source);
+    final host = uri == null || uri.host.isEmpty ? null : uri.host;
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    final metaStyle = baseStyle.copyWith(
+      color: muted,
+      fontSize: 13,
+      height: 1.4,
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 12, bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            meta.title.isEmpty ? state.item.title : meta.title,
+            style: baseStyle.copyWith(
+              fontSize: baseStyle.fontSize! * 1.75,
+              fontWeight: FontWeight.w700,
+              height: 1.22,
             ),
           ),
-        if (meta.sourceUrl != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Text(
-              meta.sourceUrl!,
-              style: baseStyle.copyWith(
-                fontSize: 12,
-                color: baseStyle.color!.withValues(alpha: 0.6),
-              ),
+          if (meta.authors.isNotEmpty || host != null) ...[
+            const SizedBox(height: 14),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              children: [
+                if (meta.authors.isNotEmpty)
+                  Text(meta.authors.join('、'), style: metaStyle),
+                if (host != null && source != null)
+                  TextButton(
+                    onPressed: () => _openLink(source),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      foregroundColor: muted,
+                    ),
+                    child: Text(host, style: metaStyle),
+                  ),
+              ],
             ),
-          ),
-        if (!state.offline)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              '仅在线（未下载离线包）',
-              style: baseStyle.copyWith(fontSize: 12, color: Colors.orange),
-            ),
-          ),
-        const Divider(height: 28),
-      ],
+          ],
+          const SizedBox(height: 14),
+          const Divider(height: 1),
+        ],
+      ),
     );
   }
 
@@ -829,67 +912,17 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     ),
   );
 
-  void _cycleTheme(ReaderPreferences preferences) {
-    final next = ReaderTheme
-        .values[(preferences.theme.index + 1) % ReaderTheme.values.length];
-    ref
-        .read(preferencesProvider.notifier)
-        .save(preferences.copyWith(theme: next));
-  }
-
-  void _showFontSheet(BuildContext context) {
-    final preferences =
-        ref.read(preferencesProvider).value ?? const ReaderPreferences();
+  void _showReadingAppearance(BuildContext context) {
     showModalBottomSheet<void>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setState) => Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('字号与行距'),
-              Row(
-                children: [
-                  const Text('字号'),
-                  Expanded(
-                    child: Slider(
-                      value: preferences.fontScale,
-                      min: 0.8,
-                      max: 1.6,
-                      divisions: 16,
-                      label: preferences.fontScale.toStringAsFixed(1),
-                      onChanged: (value) {
-                        final next = preferences.copyWith(fontScale: value);
-                        ref.read(preferencesProvider.notifier).save(next);
-                        setState(() {});
-                      },
-                    ),
-                  ),
-                ],
-              ),
-              Row(
-                children: [
-                  const Text('行距'),
-                  Expanded(
-                    child: Slider(
-                      value: preferences.lineHeight,
-                      min: 1.2,
-                      max: 2.2,
-                      divisions: 10,
-                      label: preferences.lineHeight.toStringAsFixed(1),
-                      onChanged: (value) {
-                        final next = preferences.copyWith(lineHeight: value);
-                        ref.read(preferencesProvider.notifier).save(next);
-                        setState(() {});
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
+      useSafeArea: true,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => const SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(20, 0, 20, 16),
+          child: ReadingPreferencesControls(),
         ),
       ),
     );

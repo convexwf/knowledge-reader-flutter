@@ -65,69 +65,77 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('shows download state, source host, size and reading progress', (
-    tester,
-  ) async {
-    await pumpLibrary(
-      tester,
-      items: [
-        item(
-          itemId: 'url:sha256:aaa',
-          title: '已读完的文章',
-          sourceUrl: 'https://example.com/post/1',
-          contentHash: 'aaa',
-          packageBytes: 2048,
-          sectionCount: 10,
-        ),
-        item(
-          itemId: 'epub:sha256:bbb',
-          title: '需要更新的书',
-          sourceType: 'epub',
-          contentHash: 'bbb-new',
-          packageBytes: 2097152,
-          sectionCount: 4561,
-        ),
-        item(itemId: 'url:sha256:ccc', title: '还没下载的文章', contentHash: 'ccc'),
-      ],
-      library: {
-        'url:sha256:aaa': LocalItemState(
-          itemId: 'url:sha256:aaa',
-          docId: 'doc-url:sha256:aaa',
-          contentHash: 'aaa',
-          installedAt: now,
-          contentBytes: 2048,
-          fileCount: 2,
-        ),
-        'epub:sha256:bbb': LocalItemState(
-          itemId: 'epub:sha256:bbb',
-          docId: 'doc-epub:sha256:bbb',
-          contentHash: 'bbb-old',
-          installedAt: now,
-          contentBytes: 1400000,
-          fileCount: 12,
-        ),
-      },
-      progress: {
-        'url:sha256:aaa': ReadingProgress(
-          itemId: 'url:sha256:aaa',
-          sectionId: 'section-5',
-          offset: 0.5,
-          updatedAt: now,
-          sectionIndex: 4,
-          sectionCount: 10,
-        ),
-      },
-    );
+  testWidgets(
+    'surfaces local reading progress and keeps package metadata in details',
+    (tester) async {
+      await pumpLibrary(
+        tester,
+        items: [
+          item(
+            itemId: 'url:sha256:aaa',
+            title: '正在读的文章',
+            sourceUrl: 'https://example.com/post/1',
+            contentHash: 'aaa',
+            packageBytes: 2048,
+            sectionCount: 10,
+          ),
+          item(
+            itemId: 'epub:sha256:bbb',
+            title: '需要更新的书',
+            sourceType: 'epub',
+            contentHash: 'bbb-new',
+            packageBytes: 2097152,
+            sectionCount: 4561,
+          ),
+          item(itemId: 'url:sha256:ccc', title: '还没下载的文章', contentHash: 'ccc'),
+        ],
+        library: {
+          'url:sha256:aaa': LocalItemState(
+            itemId: 'url:sha256:aaa',
+            docId: 'doc-url:sha256:aaa',
+            contentHash: 'aaa',
+            installedAt: now,
+            contentBytes: 2048,
+            fileCount: 2,
+          ),
+          'epub:sha256:bbb': LocalItemState(
+            itemId: 'epub:sha256:bbb',
+            docId: 'doc-epub:sha256:bbb',
+            contentHash: 'bbb-old',
+            installedAt: now,
+            contentBytes: 1400000,
+            fileCount: 12,
+          ),
+        },
+        progress: {
+          'url:sha256:aaa': ReadingProgress(
+            itemId: 'url:sha256:aaa',
+            sectionId: 'section-5',
+            offset: 0.5,
+            updatedAt: now,
+            sectionIndex: 4,
+            sectionCount: 10,
+          ),
+        },
+      );
 
-    expect(find.text('本机已缓存'), findsOneWidget);
-    expect(find.text('需更新'), findsOneWidget);
-    expect(find.text('未下载'), findsOneWidget);
-    expect(find.textContaining('example.com'), findsOneWidget);
-    expect(find.textContaining('epub'), findsWidgets);
-    expect(find.textContaining('2 MB'), findsOneWidget);
-    expect(find.textContaining('4561 节'), findsOneWidget);
-    expect(find.textContaining('读到 45%'), findsOneWidget);
-  });
+      expect(find.text('本机已缓存'), findsOneWidget);
+      expect(find.text('需更新'), findsOneWidget);
+      expect(find.text('未下载'), findsOneWidget);
+      expect(find.textContaining('example.com'), findsOneWidget);
+      expect(find.textContaining('epub'), findsWidgets);
+      expect(find.text('继续阅读'), findsOneWidget);
+      expect(find.text('正在读的文章'), findsNWidgets(2));
+      expect(find.textContaining('读到 45%'), findsOneWidget);
+      expect(find.textContaining('2 MB'), findsNothing);
+      await tester.longPress(find.text('需要更新的书'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('详情'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('2 MB'), findsOneWidget);
+      expect(find.textContaining('4561'), findsOneWidget);
+    },
+  );
 
   testWidgets('surfaces the download failure reason inline', (tester) async {
     await pumpLibrary(

@@ -50,7 +50,7 @@ class SectionView extends StatelessWidget {
     final content = section.content ?? '';
     if (content.trim().isEmpty) return const SizedBox.shrink();
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.symmetric(vertical: 7),
       child: InlineText(
         text: content,
         style: baseStyle,
@@ -76,7 +76,7 @@ class SectionView extends StatelessWidget {
       height: 1.3,
     );
     return Padding(
-      padding: EdgeInsets.only(top: level <= 2 ? 22 : 16, bottom: 6),
+      padding: EdgeInsets.only(top: level <= 2 ? 30 : 20, bottom: 8),
       child: InlineText(
         text: section.content ?? '',
         style: style,

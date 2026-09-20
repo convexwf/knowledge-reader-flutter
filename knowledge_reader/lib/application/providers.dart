@@ -1061,6 +1061,8 @@ final readerProvider = AsyncNotifierProvider<ReaderNotifier, ReaderState?>(
 );
 
 class PreferencesNotifier extends AsyncNotifier<ReaderPreferences> {
+  Future<void> _preferencesWrite = Future<void>.value();
+
   @override
   Future<ReaderPreferences> build() async {
     final prefs = await SharedPreferences.getInstance();
@@ -1075,10 +1077,14 @@ class PreferencesNotifier extends AsyncNotifier<ReaderPreferences> {
     }
   }
 
-  Future<void> save(ReaderPreferences next) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_preferencesKey, jsonEncode(next.toJson()));
+  Future<void> save(ReaderPreferences next) {
     state = AsyncData(next);
+    final write = _preferencesWrite.then((_) async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_preferencesKey, jsonEncode(next.toJson()));
+    });
+    _preferencesWrite = write.then((_) {}, onError: (Object _, StackTrace _) {});
+    return write;
   }
 }
 

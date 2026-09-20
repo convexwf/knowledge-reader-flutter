@@ -8,6 +8,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:knowledge_reader/app/theme.dart';
 import 'package:knowledge_reader/application/providers.dart';
 import 'package:knowledge_reader/data/local/library_store.dart';
+import 'package:knowledge_reader/features/reader/reader_outline_drawer.dart';
 import 'package:knowledge_reader/main.dart';
 
 /// On-device end-to-end test: configures the server, syncs the catalog,
@@ -176,16 +177,28 @@ void main() {
       final articleText = richTextContaining('offline reader smoke fixture');
       await waitFor(tester, articleText, timeout: const Duration(seconds: 120));
       expect(find.byIcon(Icons.arrow_back), findsNothing);
+      final articleTop = tester.getTopLeft(articleText.first).dy;
       await tester.tap(articleText.first);
       await waitFor(tester, find.byIcon(Icons.list_alt));
+      expect(tester.getTopLeft(articleText.first).dy, closeTo(articleTop, 0.5));
 
-      Future<void> openReaderMenu(String label) async {
-        await tester.tap(find.byTooltip('译文、合集与标注'));
-        await waitFor(tester, find.text(label));
-        await tester.tap(find.text(label).last);
+      Future<void> openReaderTool(String label) async {
+        await tester.tap(find.byTooltip(label));
       }
 
-      await openReaderMenu('合集');
+      await openReaderTool('目录');
+      final outline = find.byType(ReaderOutlineDrawer);
+      await waitFor(tester, outline);
+      Navigator.of(tester.element(outline)).pop();
+      await tester.pumpAndSettle();
+
+      await openReaderTool('排版');
+      await waitFor(tester, find.text('阅读排版'));
+      expect(find.byType(Slider), findsNWidgets(2));
+      Navigator.of(tester.element(find.text('阅读排版'))).pop();
+      await tester.pumpAndSettle();
+
+      await openReaderTool('合集');
       await waitFor(tester, find.text('下一篇'));
       await tester.tap(find.text('下一篇'));
       final followupText = richTextContaining('collection followup fixture');
@@ -196,14 +209,14 @@ void main() {
       );
       await tester.tap(followupText.first);
       await waitFor(tester, find.byIcon(Icons.list_alt));
-      await openReaderMenu('合集');
+      await openReaderTool('合集');
       await waitFor(tester, find.text('上一篇'));
       await tester.tap(find.text('上一篇'));
       await waitFor(tester, articleText);
       await tester.tap(articleText.first);
       await waitFor(tester, find.byIcon(Icons.list_alt));
 
-      await openReaderMenu('译文');
+      await openReaderTool('译文');
       await waitFor(tester, find.text('简体中文'));
       await tester.tap(find.text('简体中文'));
       await waitFor(tester, richTextContaining('这是 Android 阅读器的测试译文。'));
